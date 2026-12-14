@@ -30,6 +30,7 @@ import {
 } from "@/components/icons";
 import { cn } from '@/lib/utils';
 import { capacite, recette, statut, vendus, type EvenementStructure } from '@/lib/backoffice';
+import { etatForfait } from '@/lib/facturation';
 import { dateCourte, fcfaCompact, nombre, pourcentage } from '@/lib/format';
 import { toast } from 'sonner';
 import {
@@ -459,6 +460,9 @@ export default function EventsListPage() {
                             <div className="whitespace-nowrap text-[12.5px] text-ink3">
                               {[event.categoryDisplayName, event.venueName, event.cityName].filter(Boolean).join(' · ')}
                             </div>
+                            {etatForfait(event.billing) && (
+                              <p className="mt-1 max-w-xs text-xs font-medium text-acc2">{etatForfait(event.billing)}</p>
+                            )}
                             {refus[event.uuid] && (
                               <p className="mt-1 flex max-w-xs items-start gap-1 text-xs text-acc2">
                                 <AlertCircle className="mt-px h-3.5 w-3.5 flex-shrink-0" />

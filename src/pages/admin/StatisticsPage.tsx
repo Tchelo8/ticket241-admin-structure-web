@@ -118,10 +118,11 @@ const getCouleurCategorie = (cat: TicketCategory, index: number): string =>
 /**
  * Calcule les KPIs d'un événement à partir des ticketCategories.
  * CA = somme(soldSeats * price) par catégorie
- * Commission = 5% du CA brut (taux fixe en attendant l'API Ticket Service)
+ * Commission = commission Ticket241 (et TVA éventuelle) réellement figée sur les billets payés, lue dans les
+ * statistiques de ticket-service (aucun taux dans l'application) ; null tant qu'elle n'est pas connue.
  * Taux de remplissage = soldSeats / totalSeats
  */
-const calculerKPIs = (evenements: Evenement[]) => {
+export const calculerKPIs = (evenements: Evenement[], commissions?: Record<number, number> | null) => {
   const totalBillets = evenements.reduce((s, e) => s + e.soldSeats, 0);
   const totalPlaces = evenements.reduce((s, e) => s + e.totalSeats, 0);
   const totalDisponibles = evenements.reduce((s, e) => s + e.availableSeats, 0);
@@ -130,9 +131,11 @@ const calculerKPIs = (evenements: Evenement[]) => {
   const caBrut = evenements.reduce((total, evt) =>
     total + evt.ticketCategories.reduce((s, cat) => s + cat.soldSeats * cat.price, 0), 0);
 
-  const TAUX_COMMISSION = 0.05;
-  const commission = caBrut * TAUX_COMMISSION;
-  const caNet = caBrut - commission;
+  const commissionConnue = !!commissions && evenements.every((e) => commissions[e.id] !== undefined);
+  const commission: number | null = commissionConnue
+    ? evenements.reduce((s, e) => s + (commissions![e.id] ?? 0), 0)
+    : null;
+  const caNet: number | null = commission !== null ? caBrut - commission : null;
   const tauxRemplissage = totalPlaces > 0 ? Math.round((totalBillets / totalPlaces) * 100) : 0;
 
   return { totalBillets, totalPlaces, totalDisponibles, totalReserves, caBrut, caNet, commission, tauxRemplissage };
@@ -239,8 +242,42 @@ export default function StatisticsPage() {
     return evenements.filter(e => String(e.id) === selectedEvent);
   }, [evenements, selectedEvent]);
 
+  // ── Commission Ticket241 par événement (statistiques de ticket-service) ──
+  // Somme de la commission et de sa TVA figées sur les billets payés ; un événement dont les
+  // statistiques ne se chargent pas laisse la commission « — » plutôt qu'un montant inventé.
+  const [commissions, setCommissions] = useState<Record<number, number> | null>(null);
+  useEffect(() => {
+    let annule = false;
+    if (evenements.length === 0) {
+      setCommissions({});
+      return;
+    }
+    setCommissions(null);
+    Promise.all(
+      evenements.map(async (e) => {
+        const res = await recuperer<{ totalCommission?: number | null; totalCommissionVat?: number | null }>(
+          `/api/tickets/event/${e.id}/statistics`,
+          { afficherErreur: false }
+        );
+        return res.succes && res.donnees
+          ? ([e.id, Number(res.donnees.totalCommission ?? 0) + Number(res.donnees.totalCommissionVat ?? 0)] as const)
+          : null;
+      })
+    ).then((lignes) => {
+      if (annule) return;
+      const map: Record<number, number> = {};
+      lignes.forEach((l) => {
+        if (l) map[l[0]] = l[1];
+      });
+      setCommissions(map);
+    });
+    return () => {
+      annule = true;
+    };
+  }, [evenements]);
+
   // ── KPIs calculés ─────────────────────────────────────────
-  const kpis = useMemo(() => calculerKPIs(evenementsFiltres), [evenementsFiltres]);
+  const kpis = useMemo(() => calculerKPIs(evenementsFiltres, commissions), [evenementsFiltres, commissions]);
 
   // ── Données catégories pour PieChart ──────────────────────
   const donneesCategories = useMemo(() => aggreguerCategories(evenementsFiltres), [evenementsFiltres]);
@@ -386,21 +423,20 @@ export default function StatisticsPage() {
                   <DollarSign className="h-5 w-5 text-acc" />
                 </div>
                 <p className="text-xs sm:text-sm text-muted-foreground">CA Net</p>
-                <p className="text-lg sm:t-num text-[26px] font-semibold tracking-[-0.024em] text-acc">{formatMonnaie(kpis.caNet)}</p>
+                <p className="text-lg sm:t-num text-[26px] font-semibold tracking-[-0.024em] text-acc">{kpis.caNet !== null ? formatMonnaie(kpis.caNet) : '—'}</p>
               </div>
             </CardContent>
           </Card>
 
-          {/* Commission (5% fixe) */}
+          {/* Commission Ticket241 figée sur les billets payés (aucun taux affiché ni calculé ici) */}
           <Card>
             <CardContent className="p-4 sm:pt-6">
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <Percent className="h-5 w-5 text-acc2" />
-                  <Badge variant="outline" className="text-xs">5%</Badge>
                 </div>
                 <p className="text-xs sm:text-sm text-muted-foreground">Commission</p>
-                <p className="text-lg sm:t-num text-[26px] font-semibold tracking-[-0.024em] text-acc2">{formatMonnaie(kpis.commission)}</p>
+                <p className="text-lg sm:t-num text-[26px] font-semibold tracking-[-0.024em] text-acc2">{kpis.commission !== null ? formatMonnaie(kpis.commission) : '—'}</p>
               </div>
             </CardContent>
           </Card>

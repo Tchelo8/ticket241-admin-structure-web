@@ -15,6 +15,8 @@ import { ImageUploadSection } from './form/ImageUploadSection';
 import { TicketCategoriesSection } from './form/TicketCategoriesSection';
 import { OrganizerSection } from './form/OrganizerSection';
 import { SettingsSection } from './form/SettingsSection';
+import { BillingSection } from './form/BillingSection';
+import { champsFacturation, choixFacturationValide } from '@/lib/facturation';
 import { evenements, obtenirUtilisateur, CategorieEvenement } from '@/lib/Transmission';
 import { CreateEventDto } from '@/lib/Transmission';
 import { uploaderImageAvecProgression } from '@/lib/Cloudinary';
@@ -55,12 +57,21 @@ const eventFormSchema = z.object({
   termsAndConditions: z.string().optional(),
   cancellationPolicy: z.string().optional(),
   validationMode: z.enum(['AUTO', 'MANUAL']),
+  billingMode: z.enum(['PER_TICKET', 'FLAT_FEE']),
+  flatFeePaymentMode: z.enum(['UPFRONT', 'DEDUCTED_FROM_SALES', '']),
+  flatFeeWarningAccepted: z.boolean(),
 }).refine((data) => {
   if (data.isOnline && !data.onlineLink) return false;
   return true;
 }, {
   message: 'Le lien est requis pour les événements en ligne',
   path: ['onlineLink'],
+}).refine((data) => data.billingMode !== 'FLAT_FEE' || !!data.flatFeePaymentMode, {
+  message: 'Choisissez comment régler le forfait',
+  path: ['flatFeePaymentMode'],
+}).refine((data) => data.billingMode !== 'FLAT_FEE' || data.flatFeeWarningAccepted, {
+  message: 'Cochez « J’ai compris » pour choisir le forfait',
+  path: ['flatFeeWarningAccepted'],
 });
 
 interface EventFormProps {
@@ -157,6 +168,9 @@ export function EventForm({
       termsAndConditions: '',
       cancellationPolicy: '',
       validationMode: 'AUTO',
+      billingMode: 'PER_TICKET',
+      flatFeePaymentMode: '',
+      flatFeeWarningAccepted: false,
       ...defaultValues,
     },
   });
@@ -171,6 +185,9 @@ export function EventForm({
   const isPromoted  = watch('isPromoted');
   const isPublic    = watch('isPublic');
   const isOnline    = watch('isOnline');
+  const billingMode = watch('billingMode');
+  const flatFeePaymentMode = watch('flatFeePaymentMode');
+  const flatFeeWarningAccepted = watch('flatFeeWarningAccepted');
 
   // Capacité totale = somme des places des catégories activées (seules celles-ci sont envoyées)
   const capaciteTotale = ticketCategories
@@ -245,6 +262,9 @@ export function EventForm({
       allowRefund:        true,
       refundDeadlineDays: data.refundDays ?? 7,
       validationMode:     data.validationMode,
+
+      // Facturation Ticket241 (le montant du forfait est fixé ensuite par Ticket241)
+      ...champsFacturation(data.billingMode, data.flatFeePaymentMode, data.flatFeeWarningAccepted),
 
       // Optionnels — inclus seulement si renseignés
       ...(coverImageUrl
@@ -326,6 +346,7 @@ export function EventForm({
     { label: 'Image de couverture', ok: !!imageUrl },
     { label: 'Billets', ok: categoriesActives.length > 0 },
     { label: 'Contact organisateur', ok: (organizerName ?? '').trim().length >= 2 && (organizerPhone ?? '').trim().length >= 8 },
+    { label: 'Facturation', ok: choixFacturationValide(billingMode, flatFeePaymentMode, flatFeeWarningAccepted) },
   ];
   const faites = verifications.filter((v) => v.ok).length;
 
@@ -373,6 +394,23 @@ export function EventForm({
           isPublic={isPublic}
           isOnline={isOnline}
           onToggleChange={handleToggleChange}
+        />
+
+        <BillingSection
+          billingMode={billingMode}
+          flatFeePaymentMode={flatFeePaymentMode}
+          flatFeeWarningAccepted={flatFeeWarningAccepted}
+          error={errors.flatFeePaymentMode?.message ?? errors.flatFeeWarningAccepted?.message}
+          onBillingModeChange={(mode) => {
+            setValue('billingMode', mode);
+            // Revenir à la commission par billet efface le choix du forfait (alerte à réaccepter)
+            if (mode === 'PER_TICKET') {
+              setValue('flatFeePaymentMode', '');
+              setValue('flatFeeWarningAccepted', false);
+            }
+          }}
+          onPaymentModeChange={(mode) => setValue('flatFeePaymentMode', mode, { shouldValidate: true })}
+          onWarningAcceptedChange={(accepted) => setValue('flatFeeWarningAccepted', accepted, { shouldValidate: true })}
         />
       </div>
 

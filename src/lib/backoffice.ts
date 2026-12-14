@@ -2,6 +2,8 @@
  * Événement tel que renvoyé par GET /api/events/structure/{id} (EventResponseDto),
  * réduit aux champs utilisés par le tableau de bord et la liste, et petits calculs d'affichage.
  */
+import type { FacturationEvenement } from "./facturation";
+
 export interface CategorieBillet {
   id?: number;
   uuid?: string;
@@ -32,6 +34,8 @@ export interface EvenementStructure {
   minPrice?: number;
   eventStatus: string | null;
   ticketCategories?: CategorieBillet[];
+  /** Facturation Ticket241 (forfait…), renvoyée seulement à ceux qui gèrent l'événement */
+  billing?: FacturationEvenement | null;
 }
 
 export type StatutEvenement = "published" | "draft" | "pending_approval" | "cancelled" | "completed";

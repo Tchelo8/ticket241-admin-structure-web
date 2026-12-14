@@ -577,6 +577,14 @@ export interface CreateEventDto {
   maxTicketsPerUser?: number;
   /** Optionnel — défaut AUTO */
   validationMode?: ValidationMode;
+  /**
+   * Optionnel — défaut PER_TICKET (commission par billet selon le contrat). FLAT_FEE (forfait) exige
+   * flatFeePaymentMode et flatFeeWarningAccepted = true. Le montant du forfait est fixé par Ticket241.
+   * Ne change plus une fois l'événement publié.
+   */
+  billingMode?: "PER_TICKET" | "FLAT_FEE";
+  flatFeePaymentMode?: "UPFRONT" | "DEDUCTED_FROM_SALES";
+  flatFeeWarningAccepted?: boolean;
   /** Obligatoire — au moins une catégorie de ticket */
   ticketCategories: CreateTicketCategoryDto[];
 }

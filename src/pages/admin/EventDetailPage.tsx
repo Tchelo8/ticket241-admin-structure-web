@@ -23,12 +23,14 @@ import {
   Link as LinkIcon,
   Send,
   Download,
+  Hourglass,
   Image as ImageIcon,
 } from "@/components/icons";
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { evenements, recuperer, supprimer } from '@/lib/Transmission';
 import { statut } from '@/lib/backoffice';
+import { etatForfait, resumeFacturation, type FacturationEvenement } from '@/lib/facturation';
 import { dateLongue, fcfa, fcfaCompact, nombre, pourcentage } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -108,6 +110,8 @@ interface EventDetail {
   updatedAt: string;
   publishedAt: string | null;
   ticketCategories: TicketCategory[];
+  /** Facturation Ticket241 (forfait, mode de paiement) : renvoyée seulement aux gestionnaires de l'événement */
+  billing?: FacturationEvenement | null;
   isSaleOpen: boolean;
   isPastEvent: boolean;
   isSoldOut: boolean;
@@ -292,7 +296,9 @@ export default function EventDetailPage() {
     ['Billets par personne', event.maxTicketsPerUser ? `${event.maxTicketsPerUser} maximum` : '—'],
     ['Âge minimum', event.minAge ? `${event.minAge} ans` : 'Tous publics'],
     ['Remboursement', event.allowRefund ? `Jusqu’à ${event.refundDeadlineDays} j avant` : 'Non'],
+    ['Facturation Ticket241', resumeFacturation(event.billing)],
   ];
+  const attenteForfait = etatForfait(event.billing);
 
   const kpi = 't-card p-4';
   const kpiValue = 't-num mt-2 text-[26px] font-semibold tracking-[-0.024em]';
@@ -324,6 +330,12 @@ export default function EventDetailPage() {
             <span className="text-[13px] text-ink3">{event.categoryDisplayName ?? event.category}</span>
             {event.isFeatured && <span className="text-[13px] text-acc2">· À la une</span>}
           </div>
+          {attenteForfait && (
+            <p className="mt-2 flex items-center gap-1.5 text-[13.5px] font-medium text-acc2" role="status">
+              <Hourglass className="h-4 w-4" />
+              {attenteForfait}
+            </p>
+          )}
           <h1 className="mt-2.5 text-[clamp(30px,3.8vw,46px)] font-semibold leading-[1.04] tracking-[-0.032em] [text-wrap:balance]">
             {event.name}
           </h1>

@@ -90,6 +90,12 @@ export interface EventFormData {
   termsAndConditions: string;
   cancellationPolicy?: string;
   validationMode: ValidationMode;
+
+  // Facturation Ticket241 → billingMode, flatFeePaymentMode, flatFeeWarningAccepted
+  // (le montant du forfait est fixé par Ticket241, jamais par la structure)
+  billingMode: 'PER_TICKET' | 'FLAT_FEE';
+  flatFeePaymentMode: 'UPFRONT' | 'DEDUCTED_FROM_SALES' | '';
+  flatFeeWarningAccepted: boolean;
 }
 
 // ============================================================
