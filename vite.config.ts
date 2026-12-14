@@ -7,7 +7,10 @@ import { componentTagger } from "lovable-tagger";
 export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
-    port: 8080,
+    // Port fixe : 8080 est celui de la gateway, et la gateway n'accepte que les origines listées dans
+    // CorsConfig. strictPort : si 8081 est déjà pris, Vite s'arrête au lieu de changer de port en silence.
+    port: 8081,
+    strictPort: true,
     hmr: {
       overlay: false,
     },
