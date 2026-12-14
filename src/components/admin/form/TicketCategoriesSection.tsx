@@ -11,6 +11,11 @@ import { useState } from 'react';
 interface TicketCategoriesSectionProps {
   ticketCategories: TicketCategory[];
   onCategoriesChange: (categories: TicketCategory[]) => void;
+  /**
+   * Modification d'un événement existant : catégories affichées sans ajout, suppression ni
+   * désactivation (la route de modification d'event-service ne les modifie pas).
+   */
+  lectureSeule?: boolean;
 }
 
 // Types prédéfinis — la valeur choisie est envoyée telle quelle comme nom de catégorie
@@ -32,6 +37,7 @@ const emptyCategory = (): Omit<TicketCategory, 'id'> => ({
 export function TicketCategoriesSection({
   ticketCategories,
   onCategoriesChange,
+  lectureSeule = false,
 }: TicketCategoriesSectionProps) {
   const [newCategory, setNewCategory] = useState<Omit<TicketCategory, 'id'>>(emptyCategory());
   const [typeSelectionne, setTypeSelectionne] = useState('');
@@ -123,6 +129,7 @@ export function TicketCategoriesSection({
                       <span>Max {category.maxPerPerson}/commande</span>
                     </div>
                   </div>
+                  {!lectureSeule && (
                   <div className="flex items-center gap-3">
                     <div className="flex items-center gap-2">
                       <Label htmlFor={`toggle-${category.id}`} className="text-sm">
@@ -144,6 +151,7 @@ export function TicketCategoriesSection({
                       <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -151,7 +159,15 @@ export function TicketCategoriesSection({
         </div>
       )}
 
+      {lectureSeule && (
+        <p className="text-sm text-muted-foreground">
+          Les catégories de billets (prix, places) ne se modifient pas ici une fois l’événement créé.
+          Pour les changer, contactez Ticket241.
+        </p>
+      )}
+
       {/* Formulaire d'ajout */}
+      {!lectureSeule && (
       <div className="border-t pt-6">
         <h4 className="text-sm font-medium mb-4">Ajouter une catégorie</h4>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -281,6 +297,7 @@ export function TicketCategoriesSection({
           </Button>
         </div>
       </div>
+      )}
     </section>
   );
 }

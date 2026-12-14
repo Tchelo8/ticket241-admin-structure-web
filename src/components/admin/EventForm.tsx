@@ -16,9 +16,9 @@ import { TicketCategoriesSection } from './form/TicketCategoriesSection';
 import { OrganizerSection } from './form/OrganizerSection';
 import { SettingsSection } from './form/SettingsSection';
 import { BillingSection } from './form/BillingSection';
-import { champsFacturation, choixFacturationValide } from '@/lib/facturation';
+import { choixFacturationValide } from '@/lib/facturation';
 import { evenements, obtenirUtilisateur, CategorieEvenement } from '@/lib/Transmission';
-import { CreateEventDto } from '@/lib/Transmission';
+import { capaciteDesCategories, combinerDateHeure, enregistrerEvenement } from '@/lib/formulaireEvenement';
 import { uploaderImageAvecProgression } from '@/lib/Cloudinary';
 
 const eventFormSchema = z.object({
@@ -80,14 +80,14 @@ interface EventFormProps {
   isSubmitting?: boolean;
   submitLabel?: string;
   organizationName?: string;
+  /**
+   * Modification : uuid de l'événement existant. Le formulaire envoie alors PUT /api/events/{uuid}
+   * et n'appelle JAMAIS la création (sinon doublon). Absent = création.
+   */
+  evenementUuid?: string;
+  /** Modification : false une fois l'événement publié (billing.billingEditable) */
+  facturationModifiable?: boolean;
 }
-
-const formaterTelephone = (tel: string): string => {
-  const propre = tel.replace(/\s/g, '');
-  if (propre.startsWith('+')) return propre;
-  if (propre.startsWith('241')) return `+${propre}`;
-  return `+241${propre}`;
-};
 
 export function EventForm({
   defaultValues,
@@ -95,7 +95,12 @@ export function EventForm({
   isSubmitting: externalIsSubmitting,
   submitLabel = 'Enregistrer',
   organizationName = 'Ticket241 Events',
+  evenementUuid,
+  facturationModifiable = true,
 }: EventFormProps) {
+  const modeModification = !!evenementUuid;
+  // En modification, la facturation ne change plus après publication (règle d'event-service)
+  const facturationEditable = !modeModification || facturationModifiable;
   const [categoriesAPI, setCategoriesAPI] = useState<CategorieEvenement[]>([]);
   const [categoriesChargement, setCategoriesChargement] = useState(true);
   const [ticketCategories, setTicketCategories] = useState<TicketCategory[]>(
@@ -190,24 +195,11 @@ export function EventForm({
   const flatFeeWarningAccepted = watch('flatFeeWarningAccepted');
 
   // Capacité totale = somme des places des catégories activées (seules celles-ci sont envoyées)
-  const capaciteTotale = ticketCategories
-    .filter((cat) => cat.isEnabled)
-    .reduce((acc, cat) => acc + cat.availableSeats, 0);
+  const capaciteTotale = capaciteDesCategories(ticketCategories);
 
   useEffect(() => {
     setValue('totalSeats', capaciteTotale, { shouldValidate: capaciteTotale > 0 });
   }, [capaciteTotale, setValue]);
-
-  // "2026-06-01" + "20:00" → "2026-06-01T20:00:00"
-  const combinerDateHeure = (date: string, heure: string): string | undefined => {
-    if (!date || !heure) return undefined;
-    return `${date}T${heure}:00`;
-  };
-
-  const combinerAvecDateEvenement = (date: string, heure: string): string | undefined => {
-    if (!date || !heure) return undefined;
-    return `${date}T${heure}:00`;
-  };
 
   const handleFormSubmit = async (data: EventFormData) => {
     if (ticketCategories.length === 0) return;
@@ -217,7 +209,8 @@ export function EventForm({
     const utilisateur = obtenirUtilisateur<{ structureId: number }>();
     const structureId = utilisateur?.structureId;
 
-    if (!structureId) {
+    // La création exige la structure de l'utilisateur ; la modification non (l'événement a déjà la sienne)
+    if (!modeModification && !structureId) {
       setIsSubmitting(false);
       return;
     }
@@ -242,75 +235,24 @@ export function EventForm({
       }
     }
 
-    // ── Étape 2 : Construire le payload JSON avec l'URL Cloudinary ────────────
-    const payload: CreateEventDto = {
-      // Obligatoires
-      name:               data.title,
-      fullDescription:    data.description,
-      categoryId:         data.category,
-      startDate:          combinerDateHeure(data.date, data.time) ?? '',
-      venueName:          data.venueName,
-      venueAddress:       data.address,
-      cityId:             Number(data.city),
-      totalSeats:         capaciteTotale,
-      maxTicketsPerUser:  data.maxTicketsPerUser,
+    // ── Étape 2 : Envoi en JSON au backend (payload construit dans lib/formulaireEvenement) ──
+    // Modification → PUT /api/events/{uuid} ; création → POST /api/events
+    const reponse = await enregistrerEvenement({
+      evenementUuid,
+      data,
+      ticketCategories,
       structureId,
-      organizerName:      data.organizerName,
-      organizerPhone:     formaterTelephone(data.organizerPhone),
-      isPublic:           data.isPublic,
-      isOnline:           data.isOnline,
-      allowRefund:        true,
-      refundDeadlineDays: data.refundDays ?? 7,
-      validationMode:     data.validationMode,
-
-      // Facturation Ticket241 (le montant du forfait est fixé ensuite par Ticket241)
-      ...champsFacturation(data.billingMode, data.flatFeePaymentMode, data.flatFeeWarningAccepted),
-
-      // Optionnels — inclus seulement si renseignés
-      ...(coverImageUrl
-        ? { coverImageUrl }
-        : {}),
-      ...(data.endDate && data.endTime
-        ? { endDate: combinerDateHeure(data.endDate, data.endTime) }
-        : {}),
-      ...(data.doorOpeningTime
-        ? { doorsOpenTime: combinerAvecDateEvenement(data.date, data.doorOpeningTime) }
-        : {}),
-      ...(data.locationDetails
-        ? { venueAccessInfo: data.locationDetails }
-        : {}),
-      ...(data.isOnline && data.onlineLink
-        ? { onlineMeetingUrl: data.onlineLink }
-        : {}),
-      ...(data.minimumAge && data.minimumAge > 0
-        ? { minAge: data.minimumAge }
-        : {}),
-      ...(data.termsAndConditions
-        ? { termsAndConditions: data.termsAndConditions }
-        : {}),
-      ...(data.cancellationPolicy
-        ? { cancellationPolicy: data.cancellationPolicy }
-        : {}),
-
-      // Catégories de tickets
-      ticketCategories: ticketCategories
-        .filter((cat) => cat.isEnabled)
-        .map((cat, index) => ({
-          name:               cat.name,
-          price:              cat.price,
-          totalSeats:         cat.availableSeats,
-          maxTicketsPerOrder: cat.maxPerPerson,
-          displayOrder:       cat.displayOrder ?? index,
-          ...(cat.description ? { description: cat.description } : {}),
-          ...(cat.benefits    ? { benefits: cat.benefits }       : {}),
-          ...(cat.colorCode   ? { colorCode: cat.colorCode }     : {}),
-        })),
-    };
-
-    // ── Étape 3 : Envoi en JSON au backend ───────────────────────────────────
-    await evenements.creer(payload);
+      coverImageUrl,
+      facturationModifiable: facturationEditable,
+      // Date de début inchangée : pas renvoyée (le back exige une date future, ce qui bloquerait
+      // la modification d'un événement déjà commencé)
+      debutInitial: modeModification ? combinerDateHeure(defaultValues?.date, defaultValues?.time) : undefined,
+    });
 
     setIsSubmitting(false);
+    // Création comme modification : on ne quitte la page (et on n'annonce le succès) qu'une fois
+    // l'enregistrement confirmé par le back ; en cas d'échec, le toast d'erreur est déjà affiché
+    if (!reponse.succes) return;
     onSubmit?.({ ...data, ticketCategories });
   };
 
@@ -381,6 +323,7 @@ export function EventForm({
         <TicketCategoriesSection
           ticketCategories={ticketCategories}
           onCategoriesChange={setTicketCategories}
+          lectureSeule={modeModification}
         />
 
         <OrganizerSection register={register} errors={errors} totalSeats={capaciteTotale} />
@@ -400,6 +343,7 @@ export function EventForm({
           billingMode={billingMode}
           flatFeePaymentMode={flatFeePaymentMode}
           flatFeeWarningAccepted={flatFeeWarningAccepted}
+          editable={facturationEditable}
           error={errors.flatFeePaymentMode?.message ?? errors.flatFeeWarningAccepted?.message}
           onBillingModeChange={(mode) => {
             setValue('billingMode', mode);

@@ -1,23 +1,14 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { EventForm } from '@/components/admin/EventForm';
-import { EventFormData } from '@/types/event';
 import { ArrowLeft } from "@/components/icons";
-import { Button } from '@/components/ui/button';
-import { useState } from 'react';
-import { toast } from 'sonner';
 
 export default function CreateEventPage() {
   const navigate = useNavigate();
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = async (data: EventFormData) => {
-    setIsSubmitting(true);
-    
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    console.log('Creating event:', data);
-    toast.success('Événement créé avec succès !');
+  // EventForm n'appelle onSubmit qu'une fois la création confirmée par le back (POST /api/events) ;
+  // le toast « Événement créé avec succès ! » est affiché par evenements.creer, et le toast d'erreur
+  // en cas d'échec (la page reste alors affichée, saisie conservée).
+  const handleSubmit = () => {
     navigate('/admin/events');
   };
 
@@ -33,7 +24,6 @@ export default function CreateEventPage() {
       <div className="mt-6">
       <EventForm
         onSubmit={handleSubmit}
-        isSubmitting={isSubmitting}
         submitLabel="Créer l'événement"
         organizationName="Ticket241 Events"
       />

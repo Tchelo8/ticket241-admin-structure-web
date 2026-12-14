@@ -35,7 +35,6 @@ import { dateCourte, fcfaCompact, nombre, pourcentage } from '@/lib/format';
 import { toast } from 'sonner';
 import {
   recuperer,
-  supprimer,
   obtenirUtilisateur,
   evenements,
   MAX_PUBLICATION_LOT,
@@ -260,11 +259,11 @@ export default function EventsListPage() {
     if (!eventToDelete) return;
     setIsDeleting(true);
     try {
-      const reponse = await supprimer(`/api/events/delete/${eventToDelete.slug}`);
+      // Le back attend l'uuid, pas le slug (toast de succès ou d'erreur affiché par Transmission)
+      const reponse = await evenements.supprimer(eventToDelete.uuid);
       if (reponse.succes) {
-        setEvents((prev) => prev.filter((e) => e.slug !== eventToDelete.slug));
+        setEvents((prev) => prev.filter((e) => e.uuid !== eventToDelete.uuid));
         setEventToDelete(null);
-        toast.success('Événement supprimé avec succès');
       }
     } catch {
       toast.error('Erreur lors de la suppression');

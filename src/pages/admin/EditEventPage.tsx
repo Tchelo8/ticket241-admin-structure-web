@@ -1,21 +1,50 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { EventForm } from '@/components/admin/EventForm';
-import { EventFormData } from '@/types/event';
-import { mockEvents } from '@/data/mockEvents';
 import { ArrowLeft } from "@/components/icons";
 import { Button } from '@/components/ui/button';
-import { useState } from 'react';
-import { toast } from 'sonner';
+import { useEffect, useState } from 'react';
+import { recuperer } from '@/lib/Transmission';
+import {
+  evenementVersFormulaire,
+  facturationModifiable,
+  type EvenementAModifier,
+} from '@/lib/formulaireEvenement';
 
+/**
+ * Modification d'un événement de la structure.
+ * Chargement : GET /api/events/admin/slug/{slug} (sans compter de vue, brouillons compris,
+ * réservé à l'admin de la structure ou au super-admin). Enregistrement : PUT /api/events/{uuid}
+ * via EventForm en mode modification (jamais de création).
+ */
 export default function EditEventPage() {
   const navigate = useNavigate();
-  const { uuid } = useParams<{ uuid: string }>();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const { slug } = useParams<{ slug: string }>();
 
-  // Find event by UUID
-  const event = mockEvents.find(e => e.uuid === uuid);
+  const [event, setEvent] = useState<EvenementAModifier | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  if (!event) {
+  useEffect(() => {
+    let annule = false;
+    if (!slug) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    recuperer<EvenementAModifier>(`/api/events/admin/slug/${slug}`)
+      .then(({ succes, donnees }) => {
+        if (!annule) setEvent(succes && donnees ? donnees : null);
+      })
+      .finally(() => {
+        if (!annule) setLoading(false);
+      });
+    return () => { annule = true; };
+  }, [slug]);
+
+  if (loading) {
+    return <div className="py-24 text-center text-ink3">Chargement de l’événement…</div>;
+  }
+
+  if (!event || !event.uuid) {
     return (
       <div>
         <div className="text-center py-12">
@@ -31,61 +60,29 @@ export default function EditEventPage() {
     );
   }
 
-  const handleSubmit = async (data: EventFormData) => {
-    setIsSubmitting(true);
-    
-    // Simulate API call
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    
-    console.log('Updating event:', { uuid, ...data });
-    toast.success('Événement mis à jour avec succès !');
-    navigate('/admin/events');
-  };
-
-  const defaultValues: Partial<EventFormData> = {
-    title: event.title,
-    description: event.description,
-    date: event.date,
-    time: event.time,
-    doorOpeningTime: '',
-    doorClosingTime: '',
-    city: 'libreville',
-    address: event.location,
-    locationDetails: '',
-    imageUrl: event.imageUrl,
-    organizationName: 'Ticket241 Events',
-    organizerName: '',
-    organizerPhone: '',
-    category: 'concert',
-    ticketCategories: [],
-    isPublished: event.status === 'published',
-    isFeatured: false,
-    isPromoted: false,
-    isPublic: true,
-    isOnline: false,
-    onlineLink: '',
-    minimumAge: 0,
-    lowestPrice: event.ticketPrice,
-    refundDays: 7,
-    termsAndConditions: '',
+  // Le toast de succès est affiché par evenements.modifier ; EventForm n'appelle onSubmit qu'en cas de succès
+  const handleSubmit = () => {
+    navigate(`/admin/events/${event.slug}`);
   };
 
   return (
     <div>
-      <Link to="/admin/events" className="flex w-fit items-center gap-[7px] text-sm text-ink2 no-underline hover:text-ink">
+      <Link to={`/admin/events/${event.slug}`} className="flex w-fit items-center gap-[7px] text-sm text-ink2 no-underline hover:text-ink">
         <ArrowLeft className="h-4 w-4" />
-        Mes événements
+        Retour à l’événement
       </Link>
       <h1 className="t-page-title mt-4">Modifier l’événement</h1>
-      <p className="mt-1.5 text-[15px] text-ink2">Mettez à jour les informations de « {event.title} ».</p>
+      <p className="mt-1.5 text-[15px] text-ink2">Mettez à jour les informations de « {event.name} ».</p>
 
       <div className="mt-6">
       <EventForm
-        defaultValues={defaultValues}
+        key={event.uuid}
+        evenementUuid={event.uuid}
+        facturationModifiable={facturationModifiable(event)}
+        defaultValues={evenementVersFormulaire(event)}
         onSubmit={handleSubmit}
-        isSubmitting={isSubmitting}
         submitLabel="Enregistrer les modifications"
-        organizationName="Ticket241 Events"
+        organizationName={event.structureName ?? 'Ticket241 Events'}
       />
       </div>
     </div>

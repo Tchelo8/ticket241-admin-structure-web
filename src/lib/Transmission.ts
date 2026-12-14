@@ -590,6 +590,12 @@ export interface CreateEventDto {
 }
 
 /**
+ * Corps de PUT /api/events/{uuid} (UpdateEventDto) : champs absents = inchangés.
+ * Ni catégories de billets, ni nombre de places, ni structure : cette route ne les modifie pas.
+ */
+export type UpdateEventDto = Partial<Omit<CreateEventDto, "ticketCategories" | "totalSeats" | "structureId">>;
+
+/**
  * Interface d'une catégorie d'événement retournée par /api/events/categories/get/all
  */
 export interface CategorieEvenement {
@@ -662,11 +668,17 @@ export const evenements = {
       messageErreur: "Erreur lors de la création de l'événement",
     }),
 
-  modifier: (id: string, donnees: Partial<CreateEventDto>) =>
-    mettreAJour(`/api/events/${id}`, donnees),
+  /** Modifie un événement existant (PUT /api/events/{uuid}) : ne crée jamais d'événement */
+  modifier: (uuid: string, donnees: UpdateEventDto) =>
+    // Pas de messageErreur : le toast affiche la raison renvoyée par event-service
+    mettreAJour(`/api/events/${uuid}`, donnees, { messageSucces: "Événement mis à jour" }),
 
-  supprimer: (id: string) =>
-    supprimer(`/api/events/${id}`, { messageSucces: "Événement supprimé" }),
+  /**
+   * Supprime (désactive) un événement : DELETE /api/events/delete/{uuid} (uuid, pas le slug).
+   * Admin de la structure ou admin Ticket241 ; refusé par le back si des billets sont vendus.
+   */
+  supprimer: (uuid: string) =>
+    supprimer(`/api/events/delete/${uuid}`, { messageSucces: "Événement supprimé" }),
 
   /**
    * Publie plusieurs brouillons (DRAFT / PENDING_APPROVAL) en un appel, 100 au maximum.

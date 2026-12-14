@@ -28,7 +28,7 @@ import {
 } from "@/components/icons";
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import { evenements, recuperer, supprimer } from '@/lib/Transmission';
+import { evenements, recuperer } from '@/lib/Transmission';
 import { statut } from '@/lib/backoffice';
 import { etatForfait, resumeFacturation, type FacturationEvenement } from '@/lib/facturation';
 import { dateLongue, fcfa, fcfaCompact, nombre, pourcentage } from '@/lib/format';
@@ -197,12 +197,12 @@ export default function EventDetailPage() {
   }, [onglet, event, billets]);
 
   const handleDelete = async () => {
-    if (!event?.slug) return;
+    // Le back attend l'uuid : DELETE /api/events/delete/{uuid} (toast de succès ou d'erreur affiché par Transmission)
+    if (!event?.uuid) return;
     setIsDeleting(true);
     try {
-      const reponse = await supprimer(`/api/events/${event.slug}`);
+      const reponse = await evenements.supprimer(event.uuid);
       if (reponse.succes) {
-        toast.success('Événement supprimé avec succès');
         navigate('/admin/events');
       }
     } catch {
