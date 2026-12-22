@@ -14,6 +14,7 @@ import StatisticsPage from "@/pages/admin/StatisticsPage";
 import AccessControlPage from "@/pages/admin/AccessControlPage";
 import NotificationsPage from "@/pages/admin/NotificationsPage";
 import FinancesPage from "@/pages/admin/FinancesPage";
+import HistoriquePage from "@/pages/admin/HistoriquePage";
 import LoginPage from "@/pages/auth/LoginPage";
 import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
 import RegisterPage from "@/pages/auth/RegisterPage";
@@ -50,6 +51,7 @@ const App = () => (
             <Route path="access-control" element={<AccessControlPage />} />
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="finances" element={<FinancesPage />} />
+            <Route path="historique" element={<HistoriquePage />} />
           </Route>
           
           

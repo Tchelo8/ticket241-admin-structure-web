@@ -16,6 +16,7 @@ const crumbFor = (path: string) => {
   if (path.startsWith('/admin/access-control')) return 'Accès & contrôle';
   if (path.startsWith('/admin/notifications')) return 'Notifications';
   if (path.startsWith('/admin/finances')) return 'Finances & paiements';
+  if (path.startsWith('/admin/historique')) return 'Historique';
   return '';
 };
 

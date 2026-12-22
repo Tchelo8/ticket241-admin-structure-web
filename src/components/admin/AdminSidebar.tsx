@@ -15,6 +15,7 @@ import {
   CircleHalf,
   BadgeCheck,
   SealWarning,
+  History,
   type LucideIcon,
 } from "@/components/icons";
 import { cn } from '@/lib/utils';
@@ -41,6 +42,8 @@ const navigation: { name: string; href: string; icon: LucideIcon }[] = [
   { name: 'Accès & contrôle', href: '/admin/access-control', icon: KeyRound },
   { name: 'Notifications', href: '/admin/notifications', icon: Bell },
   { name: 'Finances', href: '/admin/finances', icon: Landmark },
+  // Piste d'audit limitée à la structure (notification-service)
+  { name: 'Historique', href: '/admin/historique', icon: History },
 ];
 
 const THEME_ICONS: Record<Theme, LucideIcon> = { paper: Sun, ink: Moon, mono: CircleHalf };
