@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { recuperer, obtenirUtilisateur } from '@/lib/Transmission';
+import { agregerStatistiques, commissionDe, type StatistiquesBilletterie } from '@/lib/statistiques';
+import { ActiviteBilletterie } from '@/components/admin/ActiviteBilletterie';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import {
@@ -244,39 +246,46 @@ export default function StatisticsPage() {
     return evenements.filter(e => String(e.id) === selectedEvent);
   }, [evenements, selectedEvent]);
 
-  // ── Commission Ticket241 par événement (statistiques de ticket-service) ──
-  // Somme de la commission et de sa TVA figées sur les billets payés ; un événement dont les
-  // statistiques ne se chargent pas laisse la commission « — » plutôt qu'un montant inventé.
-  const [commissions, setCommissions] = useState<Record<number, number> | null>(null);
+  // ── Statistiques de billetterie par événement (ticket-service) ──
+  // Commission + TVA figées sur les billets payés, entrées, rythme des ventes, prix moyen. Un événement dont les
+  // statistiques ne se chargent pas vaut null : la commission reste « — » plutôt qu'un montant inventé.
+  const [statistiques, setStatistiques] = useState<Record<number, StatistiquesBilletterie | null> | null>(null);
   useEffect(() => {
     let annule = false;
     if (evenements.length === 0) {
-      setCommissions({});
+      setStatistiques({});
       return;
     }
-    setCommissions(null);
+    setStatistiques(null);
     Promise.all(
       evenements.map(async (e) => {
-        const res = await recuperer<{ totalCommission?: number | null; totalCommissionVat?: number | null }>(
-          `/api/tickets/event/${e.id}/statistics`,
-          { afficherErreur: false }
-        );
-        return res.succes && res.donnees
-          ? ([e.id, Number(res.donnees.totalCommission ?? 0) + Number(res.donnees.totalCommissionVat ?? 0)] as const)
-          : null;
+        const res = await recuperer<StatistiquesBilletterie>(`/api/tickets/event/${e.id}/statistics`, {
+          afficherErreur: false,
+        });
+        return [e.id, res.succes && res.donnees ? res.donnees : null] as const;
       })
     ).then((lignes) => {
-      if (annule) return;
-      const map: Record<number, number> = {};
-      lignes.forEach((l) => {
-        if (l) map[l[0]] = l[1];
-      });
-      setCommissions(map);
+      if (!annule) setStatistiques(Object.fromEntries(lignes));
     });
     return () => {
       annule = true;
     };
   }, [evenements]);
+
+  const commissions = useMemo(() => {
+    if (!statistiques) return null;
+    const map: Record<number, number> = {};
+    Object.entries(statistiques).forEach(([id, st]) => {
+      if (st) map[Number(id)] = commissionDe(st);
+    });
+    return map;
+  }, [statistiques]);
+
+  const activite = useMemo(
+    () => (statistiques ? agregerStatistiques(evenementsFiltres.map((e) => statistiques[e.id])) : null),
+    [statistiques, evenementsFiltres]
+  );
+  const activiteIncomplete = !!statistiques && evenementsFiltres.some((e) => statistiques[e.id] === null);
 
   // ── KPIs calculés ─────────────────────────────────────────
   const kpis = useMemo(() => calculerKPIs(evenementsFiltres, commissions), [evenementsFiltres, commissions]);
@@ -458,6 +467,14 @@ export default function StatisticsPage() {
               </div>
             </CardContent>
           </Card>
+        </div>
+      )}
+
+      {/* Activité de billetterie : entrées, rythme des ventes, prix moyen (ticket-service) */}
+      {!chargement && evenements.length > 0 && (
+        <div className="mb-6 sm:mb-8">
+          <h2 className="t-section-title mb-3">Entrées et rythme des ventes</h2>
+          <ActiviteBilletterie activite={activite} chargement={statistiques === null} incomplet={activiteIncomplete} />
         </div>
       )}
 

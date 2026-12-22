@@ -16,6 +16,8 @@ import NotificationsPage from "@/pages/admin/NotificationsPage";
 import FinancesPage from "@/pages/admin/FinancesPage";
 import LoginPage from "@/pages/auth/LoginPage";
 import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
+import RegisterPage from "@/pages/auth/RegisterPage";
+import VerifyOtpPage from "@/pages/auth/VerifyOtpPage";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -33,6 +35,8 @@ const App = () => (
           {/* Auth routes */}
           <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/inscription" element={<RegisterPage />} />
+          <Route path="/verification" element={<VerifyOtpPage />} />
           
           {/* Admin routes */}
           <Route path="/admin" element={<AdminLayout />}>

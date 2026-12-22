@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { obtenirUtilisateur, recuperer } from '@/lib/Transmission';
 import { capacite, recette, statut, vendus, type EvenementStructure } from '@/lib/backoffice';
 import { dateLongue, fcfaCompact, nombre, pourcentage } from '@/lib/format';
+import { agregerStatistiques, type StatistiquesBilletterie } from '@/lib/statistiques';
+import { ActiviteBilletterie } from '@/components/admin/ActiviteBilletterie';
 
 interface PageResponse {
   content: EvenementStructure[];
@@ -46,6 +48,32 @@ export default function DashboardPage() {
 
     chargerEvenements();
   }, [session]);
+
+  // Statistiques de billetterie (ticket-service) des seuls événements qui ont vendu : entrées, ventes récentes,
+  // prix moyen. Les brouillons et les événements sans vente ne sont pas interrogés.
+  const [statistiques, setStatistiques] = useState<(StatistiquesBilletterie | null)[] | null>(null);
+  useEffect(() => {
+    if (loading) return;
+    let annule = false;
+    const avecVentes = events.filter((e) => vendus(e) > 0 && statut(e) !== 'draft');
+    if (avecVentes.length === 0) {
+      setStatistiques([]);
+      return;
+    }
+    setStatistiques(null);
+    Promise.all(
+      avecVentes.map(async (e) => {
+        const r = await recuperer<StatistiquesBilletterie>(`/api/tickets/event/${e.id}/statistics`, { afficherErreur: false });
+        return r.succes && r.donnees ? r.donnees : null;
+      })
+    ).then((liste) => {
+      if (!annule) setStatistiques(liste);
+    });
+    return () => {
+      annule = true;
+    };
+  }, [events, loading]);
+  const activite = useMemo(() => (statistiques ? agregerStatistiques(statistiques) : null), [statistiques]);
 
   // Indicateurs calculés à partir des événements reçus
   const publies = events.filter((e) => statut(e) === 'published');
@@ -101,6 +129,15 @@ export default function DashboardPage() {
         />
         <StatsCard title="Billets vendus" value={v(nombre(billets))} subtitle="Tous événements confondus" icon={Ticket} />
         <StatsCard title="Revenus bruts" value={v(fcfaCompact(revenus))} subtitle="Avant commission Ticket241" icon={Coins} />
+      </div>
+
+      {/* Entrées et rythme des ventes (ticket-service) */}
+      <div className="mt-4">
+        <ActiviteBilletterie
+          activite={activite}
+          chargement={loading || statistiques === null}
+          incomplet={!!statistiques?.some((st) => st === null)}
+        />
       </div>
 
       <div className="mt-5 flex flex-wrap items-stretch gap-5">

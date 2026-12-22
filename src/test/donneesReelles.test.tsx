@@ -112,7 +112,8 @@ describe("Accès et contrôle — routes réelles", () => {
     await waitFor(() => expect(appels.some((a) => a.method === "POST")).toBe(true));
     const post = appels.find((a) => a.method === "POST")!;
     expect(post.url).toBe("http://localhost:8080/api/auth/structure/7/agents");
-    expect(JSON.parse(post.body!)).toMatchObject({ firstName: "Marc", phone: "+24177000003", email: "marc@t.ga" });
+    // Corps exact de CreateAgentDto : rien de plus, rien de moins
+    expect(JSON.parse(post.body!)).toEqual({ firstName: "Marc", lastName: "Essono", phone: "+24177000003", email: "marc@t.ga", password: "secret1" });
   });
 });
 

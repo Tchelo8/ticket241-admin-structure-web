@@ -73,7 +73,9 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   const structureName = structure?.nom ?? 'Ma structure';
 
   return (
-    <>
+    // Colonne pleine hauteur (fond et filet de la barre) : la barre elle-même reste collante en haut de l'écran,
+    // même quand le contenu de la page est plus long que l'écran. Sous 980px, la colonne disparaît (tiroir).
+    <div className="contents nav:block nav:w-64 nav:flex-none nav:border-r nav:border-line nav:bg-side">
       {open && (
         <div
           className="fixed inset-0 z-[60] bg-[rgba(16,15,14,.44)] animate-fade-in nav:hidden"
@@ -84,7 +86,7 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
 
       <aside
         className={cn(
-          'z-[70] flex h-screen w-64 flex-none flex-col border-r border-line bg-side',
+          'z-[70] flex h-screen w-64 flex-none flex-col border-r border-line bg-side nav:w-full nav:border-r-0',
           'fixed inset-y-0 left-0 nav:sticky nav:top-0 nav:flex',
           open ? 'flex animate-slide-in' : 'hidden',
         )}
@@ -209,6 +211,6 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </div>
   );
 }

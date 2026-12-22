@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -14,7 +14,8 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { useToast } from '@/hooks/use-toast';
-import { auth, sauvegarderSession } from '@/lib/Transmission';
+import { auth, sauvegarderSession, afficherToast } from '@/lib/Transmission';
+import { estCompteNonVerifie, issueConnexion, normaliserTelephone } from '@/lib/inscription';
 import { AuthShell, AuthField, authInputClass } from '@/components/auth/AuthShell';
 
 const loginSchema = z.object({
@@ -40,40 +41,81 @@ export default function LoginPage() {
     },
   });
 
+  const location = useLocation();
+  // Message laissé par la page de vérification du code (compte activé)
+  const messageArrivee = (location.state as { message?: string } | null)?.message;
+  const [refus, setRefus] = useState<{ texte: string; verifier?: string } | null>(null);
+
   const onSubmit = async (data: LoginFormData) => {
-  setIsLoading(true);
+    setIsLoading(true);
+    setRefus(null);
+    const phone = normaliserTelephone(data.phone);
 
-  const { succes, donnees } = await auth.connexion({
-    phone: data.phone,
-    password: data.password,
-  });
+    const { succes, donnees, erreur, codeStatut } = await auth.connexion({ phone, password: data.password });
 
-  setIsLoading(false);
+    setIsLoading(false);
 
-  if (!succes || !donnees) return;
+    if (!succes) {
+      if (estCompteNonVerifie(codeStatut, erreur)) {
+        setRefus({ texte: 'Votre compte n’est pas encore activé : validez le code reçu par e-mail.', verifier: phone });
+      } else {
+        afficherToast.erreur(erreur ?? 'Connexion impossible', 'Connexion refusée');
+      }
+      return;
+    }
 
-  sauvegarderSession(donnees.token, {
-    phone:       donnees.phone,
-    email:       donnees.email,
-    firstName:   donnees.firstName,
-    lastName:    donnees.lastName,
-    structureId: donnees.structureId,
-    roles:       donnees.roles,
-  });
+    const issue = issueConnexion(donnees);
+    if (issue === 'super-admin') {
+      setRefus({ texte: 'Ce compte est un compte administrateur Ticket241 : utilisez l’espace administrateur Ticket241.' });
+      return;
+    }
+    if (issue !== 'ok' || !donnees?.token) {
+      setRefus({ texte: donnees?.message ?? 'Le serveur n’a pas ouvert de session pour ce compte.' });
+      return;
+    }
 
-  toast({
-    title: "Connexion réussie",
-    description: `Bienvenue ${donnees.firstName} !`,
-  });
+    sauvegarderSession(donnees.token, {
+      phone:       donnees.phone,
+      email:       donnees.email,
+      firstName:   donnees.firstName,
+      lastName:    donnees.lastName,
+      structureId: donnees.structureId,
+      roles:       donnees.roles,
+    });
 
-  navigate('/admin');
-};
+    toast({
+      title: "Connexion réussie",
+      description: `Bienvenue ${donnees.firstName} !`,
+    });
+
+    navigate('/admin');
+  };
 
   return (
     <AuthShell>
       <div className="t-label !text-[10.5px] !font-bold !tracking-[0.2em]">Connexion</div>
       <h2 className="mt-2.5 text-[clamp(34px,4vw,44px)] font-semibold leading-[1.04] tracking-[-0.03em]">Bon retour.</h2>
       <p className="mt-2.5 text-base leading-normal text-ink2">Connectez-vous avec le numéro de votre structure.</p>
+
+      {messageArrivee && !refus && (
+        <p role="status" className="mt-5 rounded-sm border border-acc/40 bg-accs px-4 py-3 text-[14px] text-ink">
+          {messageArrivee}
+        </p>
+      )}
+      {refus && (
+        <div role="alert" className="mt-5 rounded-sm border border-acc2/40 bg-acc2s px-4 py-3 text-[14px] text-ink">
+          {refus.texte}
+          {refus.verifier && (
+            <Link
+              to="/verification"
+              state={{ phone: refus.verifier }}
+              className="mt-1.5 block font-semibold text-acc no-underline hover:underline"
+            >
+              Saisir mon code de vérification
+            </Link>
+          )}
+        </div>
+      )}
 
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="mt-7" noValidate>
@@ -153,8 +195,14 @@ export default function LoginPage() {
         </form>
       </Form>
 
-      <p className="mt-[22px] text-[13px] leading-normal text-ink3">
-        Pas encore de compte organisateur ? Contactez l’équipe Ticket241 pour ouvrir votre structure.
+      <p className="mt-[22px] text-[13.5px] leading-normal text-ink2">
+        Vous avez reçu un code d’invitation de Ticket241 ?{' '}
+        <Link to="/inscription" className="font-semibold text-acc no-underline hover:underline">
+          Créer mon compte
+        </Link>
+      </p>
+      <p className="mt-1.5 text-[13px] leading-normal text-ink3">
+        Pas encore de structure sur Ticket241 ? Contactez l’équipe Ticket241 pour l’ouvrir.
       </p>
     </AuthShell>
   );

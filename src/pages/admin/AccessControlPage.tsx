@@ -25,6 +25,7 @@ import { StatsCard } from '@/components/admin/StatsCard';
 import { Chargement, Erreur, NonDisponible, Pastille, Section, Tableau, Td, Th, Vide } from '@/components/admin/Ecran';
 import { envoyer, obtenirUtilisateur, recuperer } from '@/lib/Transmission';
 import { statut, type EvenementStructure } from '@/lib/backoffice';
+import { normaliserTelephone } from '@/lib/inscription';
 
 /** Compte rattaché à la structure (GET /api/auth/structure/{id}/users). */
 interface Membre {
@@ -107,6 +108,7 @@ export default function AccessControlPage() {
   const [ajout, setAjout] = useState(false);
   const [agent, setAgent] = useState(AGENT_VIDE);
   const [envoi, setEnvoi] = useState(false);
+  const [refusAgent, setRefusAgent] = useState<string | null>(null);
 
   const equipe = useQuery({
     queryKey: ['equipe', structureId],
@@ -174,17 +176,29 @@ export default function AccessControlPage() {
     e.preventDefault();
     if (!structureId) return;
     setEnvoi(true);
+    setRefusAgent(null);
+    // Corps exact de CreateAgentDto ; numéro normalisé comme à l'inscription et à la connexion
     const r = await envoyer(
       `/api/auth/structure/${structureId}/agents`,
-      { ...agent, phone: agent.phone.replace(/\s/g, ''), email: agent.email.trim(), firstName: agent.firstName.trim(), lastName: agent.lastName.trim() },
-      { messageSucces: 'Contrôleur créé : il doit valider le code reçu par e-mail.' },
+      {
+        firstName: agent.firstName.trim(),
+        lastName: agent.lastName.trim(),
+        email: agent.email.trim(),
+        phone: normaliserTelephone(agent.phone),
+        password: agent.password,
+      },
+      { messageSucces: 'Contrôleur créé : il doit valider le code reçu par e-mail.', afficherErreur: false },
     );
     setEnvoi(false);
-    if (r.succes) {
-      setAjout(false);
-      setAgent(AGENT_VIDE);
-      qc.invalidateQueries({ queryKey: ['equipe', structureId] });
+    if (!r.succes) {
+      // 400 : détail par champ ; 409 : numéro ou e-mail déjà utilisé ; 403 : pas admin de cette structure
+      const details = r.erreursChamps ? Object.values(r.erreursChamps).join(' · ') : '';
+      setRefusAgent([r.erreur ?? 'Création impossible.', details].filter(Boolean).join(' : '));
+      return;
     }
+    setAjout(false);
+    setAgent(AGENT_VIDE);
+    qc.invalidateQueries({ queryKey: ['equipe', structureId] });
   };
 
   const selecteurEvenement = (
@@ -222,7 +236,12 @@ export default function AccessControlPage() {
             <p className="text-sm text-ink2 md:text-base">Votre équipe, vos contrôleurs d’entrée et les entrées de vos événements.</p>
           </div>
         </div>
-        <Button onClick={() => setAjout(true)}>
+        <Button
+          onClick={() => {
+            setRefusAgent(null);
+            setAjout(true);
+          }}
+        >
           <Plus /> Ajouter un contrôleur
         </Button>
       </div>
@@ -499,6 +518,11 @@ export default function AccessControlPage() {
                 onChange={(e) => setAgent({ ...agent, password: e.target.value })}
               />
             </div>
+            {refusAgent && (
+              <p role="alert" className="rounded-sm border border-acc2/40 bg-acc2s px-3 py-2.5 text-[14px] text-ink sm:col-span-2">
+                {refusAgent}
+              </p>
+            )}
             <DialogFooter className="sm:col-span-2">
               <Button type="button" variant="outline" onClick={() => setAjout(false)}>
                 Annuler

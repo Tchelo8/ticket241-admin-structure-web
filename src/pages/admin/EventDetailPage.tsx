@@ -25,7 +25,11 @@ import {
   Download,
   Hourglass,
   Image as ImageIcon,
+  XCircle,
+  AlertTriangle,
 } from "@/components/icons";
+import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { evenements, recuperer } from '@/lib/Transmission';
@@ -160,6 +164,10 @@ export default function EventDetailPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [motifAnnulation, setMotifAnnulation] = useState('');
+  const [annulationComprise, setAnnulationComprise] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
 
   const [onglet, setOnglet] = useState('overview');
   const [billets, setBillets] = useState<PageBillets | null>(null);
@@ -231,6 +239,27 @@ export default function EventDetailPage() {
     }
   };
 
+  /** Annulation (POST /api/events/{uuid}/cancel) : le serveur change le statut, sans rembourser ni prévenir */
+  const ouvrirAnnulation = () => {
+    setMotifAnnulation('');
+    setAnnulationComprise(false);
+    setConfirmCancel(true);
+  };
+
+  const handleCancel = async () => {
+    if (!event?.uuid || !motifAnnulation.trim() || !annulationComprise) return;
+    setIsCancelling(true);
+    try {
+      const { succes } = await evenements.annuler(event.uuid, motifAnnulation.trim());
+      if (succes) {
+        setConfirmCancel(false);
+        await chargerEvenement();
+      }
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
   const copierLien = async () => {
     if (!event || !SITE_PUBLIC) return;
     try {
@@ -282,6 +311,8 @@ export default function EventDetailPage() {
 
   const st = statut({ eventStatus: event.eventStatus ?? event.status });
   const estBrouillon = st === 'draft' || st === 'pending_approval';
+  // Un brouillon se supprime ; un événement terminé ou déjà annulé ne s'annule plus
+  const annulable = st === 'published' || st === 'pending_approval';
   const categories = [...(event.ticketCategories ?? [])].sort((a, b) => (a.displayOrder ?? 0) - (b.displayOrder ?? 0));
   const vendusTotal = categories.length ? categories.reduce((a, c) => a + (c.soldSeats ?? 0), 0) : event.soldSeats ?? 0;
   const capaciteTotale = event.totalSeats || categories.reduce((a, c) => a + (c.totalSeats ?? 0), 0);
@@ -371,6 +402,17 @@ export default function EventDetailPage() {
             <Trash2 className="h-4 w-4" />
             Supprimer
           </Button>
+          {annulable && (
+            <Button
+              variant="outline"
+              onClick={ouvrirAnnulation}
+              disabled={isCancelling}
+              className={cn(actionBtn, 'border-acc2 bg-transparent text-acc2 hover:bg-acc2s hover:text-acc2')}
+            >
+              <XCircle className="h-4 w-4" />
+              Annuler l’événement
+            </Button>
+          )}
           {estBrouillon && (
             <Button onClick={() => setConfirmPublish(true)} disabled={isPublishing} className="h-[42px] px-4 text-sm">
               <Send className="h-4 w-4" />
@@ -607,6 +649,63 @@ export default function EventDetailPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>Annuler</AlertDialogCancel>
             <AlertDialogAction onClick={handlePublish}>Publier</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Confirmation d'annulation */}
+      <AlertDialog open={confirmCancel} onOpenChange={(o) => !isCancelling && setConfirmCancel(o)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Annuler « {event.name} » ?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-[14.5px] text-ink2">
+                <p>La vente s’arrête et l’événement passe au statut « Annulé ». Cette action est définitive.</p>
+                <p className="flex gap-2 rounded-sm border border-acc2/40 bg-acc2s px-3 py-2.5 text-ink" role="note">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 flex-none text-acc2" />
+                  <span>
+                    L’annulation <strong>ne rembourse pas</strong> les acheteurs et <strong>ne les prévient pas</strong>{' '}
+                    automatiquement
+                    {vendusTotal > 0 ? ` (${nombre(vendusTotal)} billet${vendusTotal > 1 ? 's' : ''} vendu${vendusTotal > 1 ? 's' : ''})` : ''}.
+                    Informez-les vous-même et contactez Ticket241 pour organiser les remboursements.
+                  </span>
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-3">
+            <div>
+              <label htmlFor="motif-annulation" className="t-label !text-[11px]">
+                Motif de l’annulation
+              </label>
+              <Textarea
+                id="motif-annulation"
+                value={motifAnnulation}
+                onChange={(e) => setMotifAnnulation(e.target.value)}
+                placeholder="Ex. : salle indisponible, report à une date ultérieure…"
+                maxLength={500}
+                className="mt-1.5"
+              />
+            </div>
+            <label className="flex items-start gap-2.5 text-[14px] text-ink">
+              <Checkbox
+                checked={annulationComprise}
+                onCheckedChange={(v) => setAnnulationComprise(v === true)}
+                aria-label="J’ai compris que les acheteurs ne sont ni remboursés ni prévenus automatiquement"
+                className="mt-0.5"
+              />
+              J’ai compris que les acheteurs ne sont ni remboursés ni prévenus automatiquement.
+            </label>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isCancelling}>Retour</AlertDialogCancel>
+            <Button
+              onClick={handleCancel}
+              disabled={isCancelling || !motifAnnulation.trim() || !annulationComprise}
+              className="bg-acc2 text-white hover:bg-acc2/90"
+            >
+              {isCancelling ? 'Annulation…' : 'Annuler l’événement'}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

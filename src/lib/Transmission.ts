@@ -464,22 +464,60 @@ export const deconnecter = (): void => {
 // SERVICES MÉTIER — Ticket241
 // ============================================================
 
-/** Auth Service (port 8083 via Gateway) */
+/** Inscription d'un administrateur de structure (RegisterStructureAdminDto d'auth-service). */
+export interface InscriptionStructureDto {
+  /** Numéro de la structure, communiqué par Ticket241 avec le code d'invitation */
+  structureId: number;
+  structureInvitationCode: string;
+  phone: string;
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+}
+
+/** Réponse des routes d'authentification (AuthResponseDto) : token null tant que le compte n'est pas utilisable ici. */
+export interface ReponseAuth {
+  token: string | null;
+  phone: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  structureId: number | null;
+  roles: string[];
+  message?: string;
+  mfaRequired?: boolean;
+  mfaSetupRequired?: boolean;
+}
+
+/** Auth Service (via la gateway). Les erreurs sont affichées par les pages, avec le message du serveur. */
 export const auth = {
-  connexion: (donnees: { phoneNumber: string; password: string }) =>
-    envoyer("/api/auth/structure/login", donnees, {
-      afficherSucces: false, // géré manuellement dans la page login
-      afficherErreur: true,
-      messageErreur: "Identifiants incorrects",
+  connexion: (donnees: { phone: string; password: string }) =>
+    envoyer<ReponseAuth>("/api/auth/structure/login", donnees, {
+      afficherSucces: false,
+      afficherErreur: false,
     }),
-  inscription: (donnees: any) =>
-    envoyer("/api/auth/register", donnees, { messageSucces: "Compte créé avec succès" }),
+  /** Création du compte avec le code d'invitation : compte inactif tant que le code reçu par e-mail n'est pas validé. */
+  inscription: (donnees: InscriptionStructureDto) =>
+    envoyer<ReponseAuth>("/api/auth/structure/register", donnees, {
+      afficherSucces: false,
+      afficherErreur: false,
+    }),
+  /** Validation du code à 6 chiffres reçu par e-mail : active le compte. */
+  verifierCode: (donnees: { phone: string; code: string }) =>
+    envoyer<ReponseAuth>("/api/auth/structure/verify-otp", donnees, {
+      afficherSucces: false,
+      afficherErreur: false,
+    }),
+  /** Nouveau code (route commune à tous les comptes non vérifiés ; délai minimal imposé par le serveur). */
+  renvoyerCode: (phone: string) =>
+    envoyer<ReponseAuth>("/api/auth/resend-otp", { phone }, {
+      afficherSucces: false,
+      afficherErreur: false,
+    }),
   profil: () =>
     recuperer("/api/auth/me"),
 };
-
-
-
 
 // ============================================================
 // TYPES MÉTIER — Event Service
@@ -627,18 +665,12 @@ export const MAX_PUBLICATION_LOT = 100;
 
 /** Event Service */
 export const evenements = {
-  liste: () =>
-    recuperer("/api/events"),
-
   /**
    * Récupère toutes les catégories d'événements depuis le backend.
    * Retourne un tableau d'objets { id, uuid, name, displayName, iconUrl }.
    */
   categories: () =>
     recuperer<CategorieEvenement[]>("/api/events/categories/get/all"),
-
-  detail: (id: string) =>
-    recuperer(`/api/events/${id}`),
 
   /**
    * Crée un événement complet avec ses catégories de tickets.
@@ -681,6 +713,13 @@ export const evenements = {
     supprimer(`/api/events/delete/${uuid}`, { messageSucces: "Événement supprimé" }),
 
   /**
+   * Annule un événement : POST /api/events/{uuid}/cancel avec le motif. Le serveur change seulement le statut :
+   * aucun remboursement, aucun message aux acheteurs.
+   */
+  annuler: (uuid: string, reason: string) =>
+    envoyer(`/api/events/${uuid}/cancel`, { reason }, { messageSucces: "Événement annulé" }),
+
+  /**
    * Publie plusieurs brouillons (DRAFT / PENDING_APPROVAL) en un appel, 100 au maximum.
    * Le back répond 200 même si certains sont refusés : voir results[].published.
    * Les toasts sont laissés à l'appelant, qui affiche la synthèse.
@@ -689,32 +728,6 @@ export const evenements = {
     envoyer<ReponsePublicationLot>("/api/events/publish-batch", { eventUuids }, {
       afficherSucces: false,
       afficherErreur: false,
-    }),
-};
-
-/** Ticket Service */
-export const tickets = {
-  reserver: (donnees: { eventId: string; quantity: number }) =>
-    envoyer("/api/tickets/reserve", donnees, { messageSucces: "Réservation confirmée" }),
-  confirmerAchat: (ticketId: string) =>
-    envoyer(`/api/tickets/${ticketId}/purchase`, {}, { messageSucces: "Achat confirmé !" }),
-  annuler: (ticketId: string) =>
-    mettreAJour(`/api/tickets/${ticketId}/cancel`, {}, { messageSucces: "Ticket annulé" }),
-  transferer: (ticketId: string, donnees: { recipientPhone: string }) =>
-    envoyer(`/api/tickets/${ticketId}/transfer`, donnees, { messageSucces: "Ticket transféré" }),
-  mesTickets: () =>
-    recuperer("/api/tickets/my"),
-  qrCode: (ticketId: string) =>
-    recuperer(`/api/tickets/${ticketId}/qr`),
-};
-
-/** Notification Service (port 8084 via Gateway) */
-export const notifications = {
-  preferences: () =>
-    recuperer("/api/notifications/preferences"),
-  mettreAJourPreferences: (donnees: any) =>
-    mettreAJour("/api/notifications/preferences", donnees, {
-      messageSucces: "Préférences sauvegardées",
     }),
 };
 
@@ -756,8 +769,6 @@ export default {
   // Services Ticket241
   auth,
   evenements,
-  tickets,
-  notifications,
   // Utils
   afficherToast,
 };
