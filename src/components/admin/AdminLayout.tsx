@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Bell, ChevronRight, Menu, Plus } from "@/components/icons";
-import { AdminSidebar, nombreNonLues } from './AdminSidebar';
+import { AdminSidebar } from './AdminSidebar';
 import { useStructure } from '@/hooks/use-structure';
 
 /** Libellé du fil d'Ariane selon la route */
@@ -24,7 +24,6 @@ export function AdminLayout() {
   const navigate = useNavigate();
   const { data: structure } = useStructure();
   const [navOpen, setNavOpen] = useState(false);
-  const hasUnread = nombreNonLues() > 0;
 
   // Le tiroir se referme à chaque changement de page
   useEffect(() => setNavOpen(false), [location.pathname]);
@@ -58,7 +57,6 @@ export function AdminLayout() {
               className="relative flex h-10 w-10 flex-none items-center justify-center rounded-full border border-line bg-card text-ink"
             >
               <Bell className="h-[19px] w-[19px]" />
-              {hasUnread && <span className="absolute right-[9px] top-2 h-[7px] w-[7px] rounded-full bg-acc2" />}
             </button>
             <button
               type="button"

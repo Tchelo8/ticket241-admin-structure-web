@@ -1,703 +1,515 @@
-import { useState, useEffect } from 'react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
-  Users,
-  QrCode,
-  Activity,
-  History,
-  Plus,
-  Search,
-  Shield,
-  AlertTriangle,
-  CheckCircle,
-  AlertCircle,
-} from "@/components/icons";
+import { useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-
-// ── Composants ────────────────────────────────────────────────
-import { TeamMemberCard, StructureUser } from '@/components/admin/access-control/TeamMemberCard';
-import { ScanAgentCard } from '@/components/admin/access-control/ScanAgentCard';
-import { EventControlCard } from '@/components/admin/access-control/EventControlCard';
-import { ControlEventBadge } from '@/components/admin/access-control/ControlEventBadge';
-import { TeamMemberDialog } from '@/components/admin/access-control/TeamMemberDialog';
-import { ScanAgentDialog } from '@/components/admin/access-control/ScanAgentDialog';
-import { DeleteConfirmDialog } from '@/components/admin/access-control/DeleteConfirmDialog';
-
-// ── Mocks (agents, contrôle, historique — pas encore dynamisés) ─
 import {
-  mockScanAgents,
-  mockControlEvents,
-  mockEventControlStats,
-} from '@/data/mockAccessControl';
-import { ScanAgent } from '@/types/accessControl';
+  Activity,
+  AlertTriangle,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  Loader2,
+  Plus,
+  QrCode,
+  Search,
+  Shield,
+  Users,
+} from '@/components/icons';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { StatsCard } from '@/components/admin/StatsCard';
+import { Chargement, Erreur, NonDisponible, Pastille, Section, Tableau, Td, Th, Vide } from '@/components/admin/Ecran';
+import { envoyer, obtenirUtilisateur, recuperer } from '@/lib/Transmission';
+import { statut, type EvenementStructure } from '@/lib/backoffice';
 
-// ── Transmission ──────────────────────────────────────────────
-import { recuperer, obtenirUtilisateur, afficherToast } from '@/lib/Transmission';
-
-// ── Type réponse API équipe ───────────────────────────────────
-interface StructureUsersResponse {
-  count: number;
-  users: StructureUser[];
+/** Compte rattaché à la structure (GET /api/auth/structure/{id}/users). */
+interface Membre {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  enabled: boolean;
+  roles: string[];
+  createdAt?: string;
 }
 
-// ── Skeleton pour les cards en chargement ─────────────────────
-function SkeletonTeamCard() {
-  return (
-    <Card>
-      <CardContent className="p-4 space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 flex-1">
-            <Skeleton className="h-10 w-10 rounded-full shrink-0" />
-            <div className="space-y-1.5 flex-1">
-              <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-3 w-48" />
-            </div>
-          </div>
-          <Skeleton className="h-6 w-10 rounded-full" />
-        </div>
-        <div className="pt-3 border-t space-y-2">
-          <Skeleton className="h-3 w-44" />
-          <Skeleton className="h-3 w-28" />
-          <Skeleton className="h-3 w-36" />
-        </div>
-      </CardContent>
-    </Card>
-  );
+/** Comptage des entrées (GET /api/tickets/event/{id}/entries). */
+interface Entrees {
+  admitted: number;
+  expected: number;
+  remaining: number;
+  rate: number;
+  byCategory: { categoryId: number; categoryName: string; admitted: number; expected: number }[];
+  byGate: { location: string; count: number }[];
+  refusalsByResult: Record<string, number>;
+  conflicts: number;
+  manualEntries: number;
+  lastScanAt: string | null;
 }
 
-// ══════════════════════════════════════════════════════════════
+/** Ligne du journal des scans (GET /api/tickets/event/{id}/scans). */
+interface Scan {
+  id: number;
+  ticketNumber: string | null;
+  validatorId: string | null;
+  validationLocation: string | null;
+  result: string;
+  source: string | null;
+  scannedAt: string;
+  manualEntry?: boolean | null;
+}
+
+const RESULTATS: Record<string, { libelle: string; ton: 'cyan' | 'magenta' | 'neutre' | 'contour' }> = {
+  SUCCESS: { libelle: 'Entrée', ton: 'cyan' },
+  SYNCED: { libelle: 'Entrée (hors ligne)', ton: 'cyan' },
+  ALREADY_USED: { libelle: 'Déjà utilisé', ton: 'magenta' },
+  CONFLICT_ALREADY_USED: { libelle: 'Entré deux fois', ton: 'magenta' },
+  WRONG_EVENT: { libelle: 'Autre événement', ton: 'neutre' },
+  WRONG_ORGANIZER: { libelle: 'Autre organisateur', ton: 'neutre' },
+  NOT_PAID: { libelle: 'Non payé', ton: 'magenta' },
+  NOT_FOUND: { libelle: 'Inconnu', ton: 'magenta' },
+  INVALID_FORMAT: { libelle: 'Code illisible', ton: 'contour' },
+  EVENT_CANCELLED: { libelle: 'Événement annulé', ton: 'neutre' },
+  EVENT_ENDED: { libelle: 'Événement terminé', ton: 'neutre' },
+  TOO_EARLY: { libelle: 'Trop tôt', ton: 'contour' },
+  OFFLINE_REFUSED: { libelle: 'Refus hors ligne', ton: 'neutre' },
+  MANUAL_LIMIT: { libelle: 'Limite de saisies', ton: 'contour' },
+};
+
+const libelleResultat = (r: string) => RESULTATS[r]?.libelle ?? r.replace(/_/g, ' ').toLowerCase();
+
+const estAgent = (m: Membre) => (m.roles ?? []).includes('ROLE_AGENT') && !(m.roles ?? []).includes('ROLE_STRUCTURE_ADMIN');
+
+const libelleRole = (m: Membre) =>
+  (m.roles ?? []).includes('ROLE_STRUCTURE_ADMIN') ? 'Administrateur' : estAgent(m) ? 'Contrôleur d’entrée' : (m.roles ?? []).join(', ');
+
+const AGENT_VIDE = { firstName: '', lastName: '', email: '', phone: '', password: '' };
+
+/**
+ * Accès et contrôle : équipe et contrôleurs d'entrée (auth-service), entrées en direct et journal des scans
+ * (ticket-service), événement par événement.
+ * Non fourni par le serveur (à créer) : identifiant des comptes dans GET /api/auth/structure/{id}/users (ou
+ * GET /api/auth/accounts/by-phone ouvert à l'admin de la structure pour ses agents), sans lequel les routes
+ * /api/auth/accounts/{id}/suspend|reactivate|delete ne sont pas appelables d'ici ; ajout d'un membre qui ne soit
+ * pas contrôleur (gestionnaire, comptable…) ; affectation d'un contrôleur à certains événements seulement.
+ */
 export default function AccessControlPage() {
+  const qc = useQueryClient();
+  const structureId = obtenirUtilisateur<{ structureId?: number }>()?.structureId;
+  const [recherche, setRecherche] = useState('');
+  const [evenementId, setEvenementId] = useState('');
+  const [filtreResultat, setFiltreResultat] = useState('');
+  const [pageScans, setPageScans] = useState(0);
+  const [ajout, setAjout] = useState(false);
+  const [agent, setAgent] = useState(AGENT_VIDE);
+  const [envoi, setEnvoi] = useState(false);
 
-  // ── État équipe (API) ──────────────────────────────────────
-  const [teamMembers, setTeamMembers]         = useState<StructureUser[]>([]);
-  const [totalEquipe, setTotalEquipe]         = useState<number>(0);
-  const [chargementEquipe, setChargementEquipe] = useState(true);
-  const [erreurEquipe, setErreurEquipe]       = useState<string | null>(null);
-
-  // ── État agents scan (mock — dynamisé plus tard) ───────────
-  const [scanAgents, setScanAgents] = useState(mockScanAgents);
-
-  // ── Filtres ────────────────────────────────────────────────
-  const [searchTeam, setSearchTeam]                     = useState('');
-  const [searchAgents, setSearchAgents]                 = useState('');
-  const [searchHistory, setSearchHistory]               = useState('');
-  const [historyEventFilter, setHistoryEventFilter]     = useState('all');
-  const [historyTypeFilter, setHistoryTypeFilter]       = useState('all');
-
-  // ── Dialogs ────────────────────────────────────────────────
-  const [showTeamMemberDialog, setShowTeamMemberDialog] = useState(false);
-  const [selectedTeamMember, setSelectedTeamMember]     = useState<StructureUser | null>(null);
-  const [showScanAgentDialog, setShowScanAgentDialog]   = useState(false);
-  const [selectedScanAgent, setSelectedScanAgent]       = useState<ScanAgent | null>(null);
-  const [showDeleteDialog, setShowDeleteDialog]         = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<{
-    type: 'team' | 'agent';
-    item: StructureUser | ScanAgent;
-  } | null>(null);
-
-  // ── Récupération du structureId depuis le JWT ──────────────
-  const utilisateur = obtenirUtilisateur<{
-    structureId?: number;
-    structure?: { id: number };
-  }>();
-  const structureId: number | null =
-    utilisateur?.structureId ?? utilisateur?.structure?.id ?? null;
-
-  // ── Chargement de l'équipe depuis l'API ────────────────────
-  useEffect(() => {
-    if (!structureId) {
-      setErreurEquipe("Structure introuvable dans la session.");
-      setChargementEquipe(false);
-      return;
-    }
-
-    const chargerEquipe = async () => {
-      setChargementEquipe(true);
-      setErreurEquipe(null);
-
-      const res = await recuperer<StructureUsersResponse>(
-        `/api/auth/structure/${structureId}/users`,
-        { afficherErreur: false } // on gère l'erreur nous-mêmes
-      );
-
-      if (res.succes && res.donnees) {
-        setTeamMembers(res.donnees.users);
-        setTotalEquipe(res.donnees.count);
-      } else {
-        setErreurEquipe(res.erreur ?? "Impossible de charger l'équipe.");
-      }
-
-      setChargementEquipe(false);
-    };
-
-    chargerEquipe();
-  }, [structureId]);
-
-  // ── Handlers équipe ────────────────────────────────────────
-  // (UI only pour l'instant — les routes PATCH/DELETE sont à brancher)
-
-  const handleAddTeamMember = () => {
-    setSelectedTeamMember(null);
-    setShowTeamMemberDialog(true);
-  };
-
-  const handleEditTeamMember = (member: StructureUser) => {
-    setSelectedTeamMember(member);
-    setShowTeamMemberDialog(true);
-  };
-
-  const handleDeleteTeamMember = (member: StructureUser) => {
-    setDeleteTarget({ type: 'team', item: member });
-    setShowDeleteDialog(true);
-  };
-
-  const handleToggleTeamMember = (member: StructureUser) => {
-    // Optimistic UI — à remplacer par un appel PATCH quand la route existe
-    setTeamMembers(prev =>
-      prev.map(m => m.phone === member.phone ? { ...m, enabled: !m.enabled } : m)
-    );
-    afficherToast.succes(
-      `${member.firstName} ${member.lastName} a été ${member.enabled ? 'désactivé' : 'activé'}`,
-      member.enabled ? 'Membre désactivé' : 'Membre activé'
-    );
-  };
-
-  // ── Handlers agents scan (mock) ────────────────────────────
-  const handleAddScanAgent    = () => { setSelectedScanAgent(null); setShowScanAgentDialog(true); };
-  const handleEditScanAgent   = (a: ScanAgent) => { setSelectedScanAgent(a); setShowScanAgentDialog(true); };
-  const handleDeleteScanAgent = (a: ScanAgent) => { setDeleteTarget({ type: 'agent', item: a }); setShowDeleteDialog(true); };
-
-  const handleToggleScanAgent = (a: ScanAgent) => {
-    setScanAgents(prev => prev.map(ag => ag.id === a.id ? { ...ag, isActive: !ag.isActive } : ag));
-    afficherToast.succes(
-      `${a.name} a été ${a.isActive ? 'désactivé' : 'activé'}`,
-      a.isActive ? 'Agent désactivé' : 'Agent activé'
-    );
-  };
-
-  const handleSaveScanAgent = (
-    agentData: Omit<ScanAgent, 'id' | 'createdAt' | 'lastActivity'> & { id?: string }
-  ) => {
-    if (agentData.id) {
-      setScanAgents(prev => prev.map(a => a.id === agentData.id ? { ...a, ...agentData } : a));
-    } else {
-      setScanAgents(prev => [...prev, {
-        id: `agent-${Date.now()}`,
-        name: agentData.name,
-        phone: agentData.phone,
-        pin: agentData.pin,
-        assignedEvents: agentData.assignedEvents,
-        isActive: agentData.isActive,
-        createdAt: new Date(),
-      }]);
-    }
-  };
-
-  // ── Confirmation suppression ───────────────────────────────
-  const handleConfirmDelete = () => {
-    if (!deleteTarget) return;
-
-    if (deleteTarget.type === 'team') {
-      const m = deleteTarget.item as StructureUser;
-      // Optimistic UI — à remplacer par un appel DELETE quand la route existe
-      setTeamMembers(prev => prev.filter(u => u.phone !== m.phone));
-      setTotalEquipe(prev => Math.max(0, prev - 1));
-      afficherToast.succes(`${m.firstName} ${m.lastName} a été supprimé`, 'Membre supprimé');
-    } else {
-      const a = deleteTarget.item as ScanAgent;
-      setScanAgents(prev => prev.filter(ag => ag.id !== a.id));
-      afficherToast.succes(`${a.name} a été supprimé`, 'Agent supprimé');
-    }
-
-    setShowDeleteDialog(false);
-    setDeleteTarget(null);
-  };
-
-  // ── Données filtrées ───────────────────────────────────────
-  const filteredTeamMembers = teamMembers.filter(m =>
-    `${m.firstName} ${m.lastName}`.toLowerCase().includes(searchTeam.toLowerCase()) ||
-    m.email.toLowerCase().includes(searchTeam.toLowerCase()) ||
-    m.phone.includes(searchTeam)
-  );
-
-  const filteredScanAgents = scanAgents.filter(a =>
-    a.name.toLowerCase().includes(searchAgents.toLowerCase()) ||
-    a.phone.includes(searchAgents)
-  );
-
-  const filteredHistory = mockControlEvents.filter(event => {
-    const matchesSearch =
-      event.ticketCode.toLowerCase().includes(searchHistory.toLowerCase()) ||
-      event.agentName.toLowerCase().includes(searchHistory.toLowerCase()) ||
-      event.eventName.toLowerCase().includes(searchHistory.toLowerCase());
-    const matchesEvent = historyEventFilter === 'all' || event.eventId === historyEventFilter;
-    const matchesType  = historyTypeFilter  === 'all' || event.type    === historyTypeFilter;
-    return matchesSearch && matchesEvent && matchesType;
+  const equipe = useQuery({
+    queryKey: ['equipe', structureId],
+    enabled: !!structureId,
+    queryFn: async () => {
+      const r = await recuperer<{ count: number; users: Membre[] }>(`/api/auth/structure/${structureId}/users`, { afficherErreur: false });
+      if (!r.succes || !r.donnees) throw new Error(r.erreur ?? 'Impossible de charger l’équipe.');
+      return r.donnees.users;
+    },
   });
 
-  // ── Stats summary ──────────────────────────────────────────
-  const equipeActive  = teamMembers.filter(m => m.enabled).length;
-  const agentsActifs  = scanAgents.filter(a => a.isActive).length;
-  const totalScans    = mockControlEvents.filter(e => e.type === 'scan_success').length;
-  const fraudAttempts = mockControlEvents.filter(e => e.type === 'fraud_attempt').length;
+  const evenements = useQuery({
+    queryKey: ['controle-evenements', structureId],
+    enabled: !!structureId,
+    queryFn: async () => {
+      const r = await recuperer<{ content: EvenementStructure[] }>(`/api/events/structure/${structureId}?page=0&size=100`, { afficherErreur: false });
+      if (!r.succes || !r.donnees) throw new Error(r.erreur ?? 'Impossible de charger vos événements.');
+      return r.donnees.content
+        .filter((e) => ['published', 'completed'].includes(statut(e)))
+        .sort((a, b) => +new Date(b.startDate) - +new Date(a.startDate));
+    },
+  });
 
-  const eventNames: Record<string, string> = {
-    'evt-001': 'Concert Afrobeat Night',
-    'evt-002': 'Festival Gaboma',
-    'evt-003': 'Soirée Jazz & Wine',
+  // Par défaut : le prochain événement publié, sinon le plus récent
+  const evenementChoisi = useMemo(() => {
+    if (evenementId) return evenementId;
+    const liste = evenements.data ?? [];
+    const prochain = [...liste].filter((e) => new Date(e.startDate) >= new Date()).sort((a, b) => +new Date(a.startDate) - +new Date(b.startDate))[0];
+    return String((prochain ?? liste[0])?.id ?? '');
+  }, [evenementId, evenements.data]);
+
+  const entrees = useQuery({
+    queryKey: ['entrees', evenementChoisi],
+    enabled: !!evenementChoisi,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const r = await recuperer<Entrees>(`/api/tickets/event/${evenementChoisi}/entries`, { afficherErreur: false });
+      if (!r.succes || !r.donnees) throw new Error(r.erreur ?? 'Comptage des entrées indisponible.');
+      return r.donnees;
+    },
+  });
+
+  const scans = useQuery({
+    queryKey: ['scans', evenementChoisi, filtreResultat, pageScans],
+    enabled: !!evenementChoisi,
+    queryFn: async () => {
+      const filtre = filtreResultat ? `&result=${encodeURIComponent(filtreResultat)}` : '';
+      const r = await recuperer<{ content: Scan[]; totalElements: number; totalPages: number }>(
+        `/api/tickets/event/${evenementChoisi}/scans?page=${pageScans}&size=50${filtre}`,
+        { afficherErreur: false },
+      );
+      if (!r.succes || !r.donnees) throw new Error(r.erreur ?? 'Journal des scans indisponible.');
+      return r.donnees;
+    },
+  });
+
+  const membres = equipe.data ?? [];
+  const filtres = membres.filter((m) =>
+    [`${m.firstName} ${m.lastName}`, m.email, m.phone].some((v) => (v ?? '').toLowerCase().includes(recherche.trim().toLowerCase())),
+  );
+  const agents = membres.filter(estAgent);
+  const refus = Object.values(entrees.data?.refusalsByResult ?? {}).reduce((a, n) => a + n, 0);
+
+  const creerAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!structureId) return;
+    setEnvoi(true);
+    const r = await envoyer(
+      `/api/auth/structure/${structureId}/agents`,
+      { ...agent, phone: agent.phone.replace(/\s/g, ''), email: agent.email.trim(), firstName: agent.firstName.trim(), lastName: agent.lastName.trim() },
+      { messageSucces: 'Contrôleur créé : il doit valider le code reçu par e-mail.' },
+    );
+    setEnvoi(false);
+    if (r.succes) {
+      setAjout(false);
+      setAgent(AGENT_VIDE);
+      qc.invalidateQueries({ queryKey: ['equipe', structureId] });
+    }
   };
-  const availableEvents = Object.entries(eventNames).map(([id, name]) => ({ id, name }));
 
-  // ══════════════════════════════════════════════════════════
+  const selecteurEvenement = (
+    <select
+      value={evenementChoisi}
+      onChange={(e) => {
+        setEvenementId(e.target.value);
+        setPageScans(0);
+      }}
+      aria-label="Événement"
+      className="h-10 min-w-[260px] rounded-sm border border-line2 bg-card px-3 text-[14px] text-ink"
+    >
+      {(evenements.data ?? []).length === 0 && <option value="">Aucun événement publié</option>}
+      {(evenements.data ?? []).map((e) => (
+        <option key={e.id} value={e.id}>
+          {e.name} — {format(new Date(e.startDate), 'd MMM yyyy', { locale: fr })}
+        </option>
+      ))}
+    </select>
+  );
+
+  if (!structureId) {
+    return <Erreur message="Structure introuvable dans la session : reconnectez-vous." />;
+  }
+
   return (
     <div className="space-y-6">
-
-      {/* Header */}
-      <div className="flex items-center gap-3">
-        <div className="h-10 w-10 rounded-lg bg-accs flex items-center justify-center">
-          <Shield className="h-5 w-5 text-acc" />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-accs">
+            <Shield className="h-5 w-5 text-acc" />
+          </div>
+          <div>
+            <h1 className="t-page-title">Accès & contrôle</h1>
+            <p className="text-sm text-ink2 md:text-base">Votre équipe, vos contrôleurs d’entrée et les entrées de vos événements.</p>
+          </div>
         </div>
-        <div>
-          <h1 className="t-page-title">Accès & Contrôle</h1>
-          <p className="text-muted-foreground text-sm md:text-base">
-            Gérez votre équipe et contrôlez l'accès à vos événements
-          </p>
-        </div>
+        <Button onClick={() => setAjout(true)}>
+          <Plus /> Ajouter un contrôleur
+        </Button>
       </div>
 
-      {/* Summary Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-accs flex items-center justify-center">
-                <Users className="h-5 w-5 text-acc" />
-              </div>
-              <div>
-                {chargementEquipe ? (
-                  <Skeleton className="h-7 w-14 mb-1" />
-                ) : (
-                  <p className="t-num text-[26px] font-semibold tracking-[-0.024em]">
-                    {equipeActive}
-                    <span className="text-base font-normal text-muted-foreground">/4</span>
-                  </p>
-                )}
-                <p className="text-xs text-muted-foreground">Équipe active</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-accent flex items-center justify-center">
-                <QrCode className="h-5 w-5 text-accent-foreground" />
-              </div>
-              <div>
-                <p className="t-num text-[26px] font-semibold tracking-[-0.024em]">
-                  {agentsActifs}
-                  <span className="text-base font-normal text-muted-foreground">/{scanAgents.length}</span>
-                </p>
-                <p className="text-xs text-muted-foreground">Agents scan</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-acc/10 flex items-center justify-center">
-                <CheckCircle className="h-5 w-5 text-acc" />
-              </div>
-              <div>
-                <p className="t-num text-[26px] font-semibold tracking-[-0.024em]">{totalScans}</p>
-                <p className="text-xs text-muted-foreground">Scans réussis</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-lg bg-destructive/10 flex items-center justify-center">
-                <AlertTriangle className="h-5 w-5 text-destructive" />
-              </div>
-              <div>
-                <p className="t-num text-[26px] font-semibold tracking-[-0.024em]">{fraudAttempts}</p>
-                <p className="text-xs text-muted-foreground">Fraudes détectées</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+        <StatsCard title="Équipe" value={equipe.isLoading ? '…' : `${membres.filter((m) => m.enabled).length}/${membres.length}`} subtitle="Comptes actifs" icon={Users} />
+        <StatsCard title="Contrôleurs" value={equipe.isLoading ? '…' : agents.length} subtitle={`${agents.filter((a) => a.enabled).length} actif(s)`} icon={QrCode} />
+        <StatsCard
+          title="Entrées"
+          value={entrees.data ? `${entrees.data.admitted}/${entrees.data.expected}` : entrees.isLoading ? '…' : '—'}
+          subtitle={entrees.data ? `${entrees.data.rate} % des billets vendus` : 'Événement choisi'}
+          icon={CheckCircle}
+        />
+        <StatsCard
+          title="Refus"
+          value={entrees.data ? refus : entrees.isLoading ? '…' : '—'}
+          subtitle={entrees.data ? `${entrees.data.conflicts} conflit(s) hors ligne · ${entrees.data.manualEntries} saisie(s) manuelle(s)` : 'Événement choisi'}
+          icon={AlertTriangle}
+        />
       </div>
 
-      {/* Tabs */}
-      <Tabs defaultValue="team" className="space-y-4">
+      <Tabs defaultValue="equipe" className="space-y-4">
         <TabsList>
-          <TabsTrigger value="team">
-            <Users className="h-4 w-4" />
-            Équipe
-            {/* Badge count depuis l'API */}
-            {!chargementEquipe && totalEquipe > 0 && (
-              <Badge variant="secondary" className="ml-1 h-5 px-1.5 text-xs">
-                {totalEquipe}
-              </Badge>
-            )}
+          <TabsTrigger value="equipe">
+            <Users className="h-4 w-4" /> Équipe
           </TabsTrigger>
-          <TabsTrigger value="agents">
-            <QrCode className="h-4 w-4" />
-            <span className="hidden sm:inline">Agents Scan</span>
-            <span className="sm:hidden">Agents</span>
+          <TabsTrigger value="direct">
+            <Activity className="h-4 w-4" /> Entrées en direct
           </TabsTrigger>
-          <TabsTrigger value="control">
-            <Activity className="h-4 w-4" />
-            <span className="hidden sm:inline">Contrôle Live</span>
-            <span className="sm:hidden">Live</span>
-          </TabsTrigger>
-          <TabsTrigger value="history">
-            <History className="h-4 w-4" />
-            <span className="hidden sm:inline">Historique</span>
-            <span className="sm:hidden">Hist.</span>
+          <TabsTrigger value="historique">
+            <History className="h-4 w-4" /> Journal des scans
           </TabsTrigger>
         </TabsList>
 
-        {/* ════════════════════════════════════════════════════
-            ONGLET ÉQUIPE — données réelles via API
-        ════════════════════════════════════════════════════ */}
-        <TabsContent value="team" className="space-y-4">
-
-          {/* Barre de recherche + bouton ajout */}
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher un membre..."
-                value={searchTeam}
-                onChange={(e) => setSearchTeam(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button className="gap-2" onClick={handleAddTeamMember}>
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Ajouter un membre</span>
-              <span className="sm:hidden">Ajouter</span>
-            </Button>
+        <TabsContent value="equipe" className="space-y-4">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink2" />
+            <Input placeholder="Rechercher un membre…" value={recherche} onChange={(e) => setRecherche(e.target.value)} className="pl-9" aria-label="Rechercher un membre" />
           </div>
-
-          {/* Erreur chargement */}
-          {erreurEquipe && (
-            <Card className="border-destructive/30 bg-destructive/5">
-              <CardContent className="p-4 flex items-center gap-3">
-                <AlertCircle className="h-5 w-5 text-destructive shrink-0" />
-                <p className="text-sm text-destructive">{erreurEquipe}</p>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Grille — skeleton ou cards réelles */}
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {chargementEquipe
-              ? Array.from({ length: 3 }).map((_, i) => <SkeletonTeamCard key={i} />)
-              : filteredTeamMembers.map(member => (
-                  <TeamMemberCard
-                    key={member.phone}
-                    member={member}
-                    onEdit={handleEditTeamMember}
-                    onDelete={handleDeleteTeamMember}
-                    onToggleActive={handleToggleTeamMember}
-                  />
-                ))
-            }
-          </div>
-
-          {/* État vide */}
-          {!chargementEquipe && !erreurEquipe && filteredTeamMembers.length === 0 && (
-            <Card>
-              <CardContent className="p-8 text-center">
-                <Users className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                <h3 className="font-medium text-foreground">Aucun membre trouvé</h3>
-                <p className="text-sm text-muted-foreground">
-                  {searchTeam
-                    ? "Essayez avec d'autres termes"
-                    : "Ajoutez votre premier membre d'équipe"}
-                </p>
-                {!searchTeam && (
-                  <Button className="mt-4" onClick={handleAddTeamMember}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    Ajouter un membre
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
-
-        {/* ════════════════════════════════════════════════════
-            ONGLET AGENTS SCAN — mock (inchangé)
-        ════════════════════════════════════════════════════ */}
-        <TabsContent value="agents" className="space-y-4">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher un agent..."
-                value={searchAgents}
-                onChange={(e) => setSearchAgents(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <Button className="gap-2" onClick={handleAddScanAgent}>
-              <Plus className="h-4 w-4" />
-              <span className="hidden sm:inline">Ajouter un agent</span>
-              <span className="sm:hidden">Ajouter</span>
-            </Button>
-          </div>
-
-          <Card className="bg-accent/50 border-accent">
-            <CardContent className="p-4">
-              <div className="flex items-start gap-3">
-                <QrCode className="h-5 w-5 text-accent-foreground mt-0.5" />
-                <div>
-                  <h4 className="font-medium text-accent-foreground">Agents de scan</h4>
-                  <p className="text-sm text-muted-foreground">
-                    Les agents ont un accès limité : ils peuvent uniquement scanner les billets
-                    des événements qui leur sont assignés. Ils se connectent via leur numéro
-                    de téléphone et un code PIN à 4 chiffres.
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredScanAgents.map(agent => (
-              <ScanAgentCard
-                key={agent.id}
-                agent={agent}
-                eventNames={eventNames}
-                onEdit={handleEditScanAgent}
-                onDelete={handleDeleteScanAgent}
-                onToggleActive={handleToggleScanAgent}
-              />
-            ))}
-          </div>
-
-          {filteredScanAgents.length === 0 && (
-            <Card>
-              <CardContent className="p-8 text-center">
-                <QrCode className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                <h3 className="font-medium text-foreground">Aucun agent trouvé</h3>
-                <p className="text-sm text-muted-foreground">
-                  {searchAgents ? "Essayez avec d'autres termes" : "Ajoutez votre premier agent de scan"}
-                </p>
-                {!searchAgents && (
-                  <Button className="mt-4" onClick={handleAddScanAgent}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    Ajouter un agent
-                  </Button>
-                )}
-              </CardContent>
-            </Card>
-          )}
-        </TabsContent>
-
-        {/* ════════════════════════════════════════════════════
-            ONGLET CONTRÔLE LIVE — mock (inchangé)
-        ════════════════════════════════════════════════════ */}
-        <TabsContent value="control" className="space-y-4">
-          <Card className="bg-acc/5 border-acc/20">
-            <CardContent className="p-4">
-              <div className="flex items-start gap-3">
-                <Activity className="h-5 w-5 text-acc mt-0.5 animate-pulse" />
-                <div>
-                  <h4 className="font-medium text-foreground">Contrôle en temps réel</h4>
-                  <p className="text-sm text-muted-foreground">
-                    Suivez les entrées et les incidents de vos événements en direct.
-                    Les données sont actualisées automatiquement.
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {mockEventControlStats.map(stats => (
-              <EventControlCard key={stats.eventId} stats={stats} />
-            ))}
-          </div>
-        </TabsContent>
-
-        {/* ════════════════════════════════════════════════════
-            ONGLET HISTORIQUE — mock (inchangé)
-        ════════════════════════════════════════════════════ */}
-        <TabsContent value="history" className="space-y-4">
-          <div className="flex flex-col lg:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Rechercher par code, agent, événement..."
-                value={searchHistory}
-                onChange={(e) => setSearchHistory(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-            <div className="flex gap-2">
-              <Select value={historyEventFilter} onValueChange={setHistoryEventFilter}>
-                <SelectTrigger className="w-full lg:w-[180px]">
-                  <SelectValue placeholder="Événement" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Tous les événements</SelectItem>
-                  {Object.entries(eventNames).map(([id, name]) => (
-                    <SelectItem key={id} value={id}>{name}</SelectItem>
+          <Section sansMarge>
+            {equipe.isLoading ? (
+              <Chargement />
+            ) : equipe.error ? (
+              <Erreur message={(equipe.error as Error).message} onReessayer={() => equipe.refetch()} />
+            ) : filtres.length === 0 ? (
+              <Vide icone={Users} titre={recherche ? 'Aucun membre trouvé' : 'Aucun membre'} />
+            ) : (
+              <Tableau minWidth={720}>
+                <thead>
+                  <tr>
+                    <Th>Nom</Th>
+                    <Th>Contact</Th>
+                    <Th>Rôle</Th>
+                    <Th>Compte</Th>
+                    <Th>Depuis</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtres.map((m) => (
+                    <tr key={m.phone} className="table-row-hover">
+                      <Td className="font-semibold">{`${m.firstName ?? ''} ${m.lastName ?? ''}`.trim() || m.phone}</Td>
+                      <Td>
+                        <div className="text-[13.5px]">{m.email}</div>
+                        <div className="t-num text-[12.5px] text-ink2">{m.phone}</div>
+                      </Td>
+                      <Td>{libelleRole(m)}</Td>
+                      <Td>{m.enabled ? <Pastille ton="cyan">Actif</Pastille> : <Pastille ton="magenta">En attente / inactif</Pastille>}</Td>
+                      <Td className="t-num">{m.createdAt ? format(new Date(m.createdAt), 'd MMM yyyy', { locale: fr }) : '—'}</Td>
+                    </tr>
                   ))}
-                </SelectContent>
-              </Select>
-              <Select value={historyTypeFilter} onValueChange={setHistoryTypeFilter}>
-                <SelectTrigger className="w-full lg:w-[160px]">
-                  <SelectValue placeholder="Type" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Tous les types</SelectItem>
-                  <SelectItem value="scan_success">Scans réussis</SelectItem>
-                  <SelectItem value="scan_rejected">Scans refusés</SelectItem>
-                  <SelectItem value="fraud_attempt">Fraudes</SelectItem>
-                  <SelectItem value="anomaly">Anomalies</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+                </tbody>
+              </Tableau>
+            )}
+          </Section>
+          <p className="text-[13.5px] text-ink2">
+            Les contrôleurs se connectent à l’application Ticket Scan et peuvent contrôler les billets de tous les événements de
+            votre structure. La suspension d’un compte se fait pour l’instant par l’équipe Ticket241.
+          </p>
+        </TabsContent>
 
-          {/* Vue mobile */}
-          <div className="block lg:hidden space-y-3">
-            {filteredHistory.map(event => (
-              <Card key={event.id}>
-                <CardContent className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-mono text-sm font-medium truncate">{event.ticketCode}</p>
-                      <p className="text-xs text-muted-foreground">{event.eventName}</p>
-                    </div>
-                    <ControlEventBadge type={event.type} />
-                  </div>
-                  <div className="flex items-center justify-between text-sm text-muted-foreground">
-                    <span>{event.agentName}</span>
-                    <span>{format(event.timestamp, 'dd/MM HH:mm', { locale: fr })}</span>
-                  </div>
-                  {event.details && (
-                    <p className="text-xs text-muted-foreground bg-muted p-2 rounded">
-                      {event.details}
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
+        <TabsContent value="direct" className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {selecteurEvenement}
+            <span className="text-[13px] text-ink2">Actualisé toutes les 30 secondes.</span>
           </div>
-
-          {/* Vue desktop */}
-          <div className="hidden lg:block">
-            <Card>
-              <CardContent className="p-0">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Date/Heure</TableHead>
-                      <TableHead>Événement</TableHead>
-                      <TableHead>Code billet</TableHead>
-                      <TableHead>Agent</TableHead>
-                      <TableHead>Statut</TableHead>
-                      <TableHead>Détails</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredHistory.map(event => (
-                      <TableRow key={event.id}>
-                        <TableCell className="text-sm">
-                          {format(event.timestamp, 'dd/MM/yyyy HH:mm:ss', { locale: fr })}
-                        </TableCell>
-                        <TableCell className="font-medium">{event.eventName}</TableCell>
-                        <TableCell className="font-mono text-sm">{event.ticketCode}</TableCell>
-                        <TableCell>{event.agentName}</TableCell>
-                        <TableCell><ControlEventBadge type={event.type} /></TableCell>
-                        <TableCell className="text-sm text-muted-foreground max-w-[200px] truncate">
-                          {event.details || '-'}
-                        </TableCell>
-                      </TableRow>
+          {!evenementChoisi ? (
+            <Section>
+              <Vide icone={Activity} titre="Aucun événement publié" texte="Les entrées apparaissent dès qu’un événement publié est contrôlé." />
+            </Section>
+          ) : entrees.isLoading ? (
+            <Chargement />
+          ) : entrees.error ? (
+            <Section>
+              <Erreur message={(entrees.error as Error).message} onReessayer={() => entrees.refetch()} />
+            </Section>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              <Section titre="Par catégorie">
+                {(entrees.data!.byCategory ?? []).length === 0 ? (
+                  <p className="text-[14px] text-ink2">Aucun billet vendu.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {entrees.data!.byCategory.map((c) => (
+                      <li key={c.categoryId}>
+                        <div className="t-num mb-1 flex justify-between text-[14px]">
+                          <span className="font-semibold">{c.categoryName}</span>
+                          <span>
+                            {c.admitted} / {c.expected}
+                          </span>
+                        </div>
+                        <div className="t-meter" aria-hidden>
+                          <span style={{ width: `${c.expected ? Math.min(100, (c.admitted / c.expected) * 100) : 0}%` }} />
+                        </div>
+                      </li>
                     ))}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
-          </div>
-
-          {filteredHistory.length === 0 && (
-            <Card>
-              <CardContent className="p-8 text-center">
-                <History className="h-12 w-12 text-muted-foreground mx-auto mb-3" />
-                <h3 className="font-medium text-foreground">Aucun historique trouvé</h3>
-                <p className="text-sm text-muted-foreground">
-                  Les événements de contrôle apparaîtront ici
-                </p>
-              </CardContent>
-            </Card>
+                  </ul>
+                )}
+              </Section>
+              <Section titre="Portes et refus">
+                <div className="space-y-4 text-[14px]">
+                  <div>
+                    <div className="t-label mb-2">Entrées par porte</div>
+                    {(entrees.data!.byGate ?? []).length === 0 ? (
+                      <p className="text-ink2">Aucune entrée.</p>
+                    ) : (
+                      entrees.data!.byGate.map((g) => (
+                        <div key={g.location} className="t-num flex justify-between border-b border-line py-1.5">
+                          <span>{g.location}</span>
+                          <span className="font-semibold">{g.count}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div>
+                    <div className="t-label mb-2">Refus par motif</div>
+                    {Object.keys(entrees.data!.refusalsByResult ?? {}).length === 0 ? (
+                      <p className="text-ink2">Aucun refus.</p>
+                    ) : (
+                      Object.entries(entrees.data!.refusalsByResult).map(([code, n]) => (
+                        <div key={code} className="t-num flex justify-between border-b border-line py-1.5">
+                          <span>{libelleResultat(code)}</span>
+                          <span className="font-semibold">{n}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {entrees.data!.lastScanAt && (
+                    <p className="text-ink2">Dernier scan : {format(new Date(entrees.data!.lastScanAt), 'd MMM yyyy à HH:mm:ss', { locale: fr })}</p>
+                  )}
+                </div>
+              </Section>
+            </div>
           )}
+        </TabsContent>
+
+        <TabsContent value="historique" className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {selecteurEvenement}
+            <select
+              value={filtreResultat}
+              onChange={(e) => {
+                setFiltreResultat(e.target.value);
+                setPageScans(0);
+              }}
+              aria-label="Résultat"
+              className="h-10 rounded-sm border border-line2 bg-card px-3 text-[14px] text-ink"
+            >
+              <option value="">Tous les résultats</option>
+              {Object.entries(RESULTATS).map(([code, r]) => (
+                <option key={code} value={code}>
+                  {r.libelle}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Section sansMarge>
+            {!evenementChoisi ? (
+              <Vide icone={History} titre="Aucun événement publié" />
+            ) : scans.isLoading ? (
+              <Chargement />
+            ) : scans.error ? (
+              <Erreur message={(scans.error as Error).message} onReessayer={() => scans.refetch()} />
+            ) : (scans.data?.content ?? []).length === 0 ? (
+              <Vide icone={History} titre="Aucun scan enregistré" texte="Les contrôles faits avec Ticket Scan apparaîtront ici." />
+            ) : (
+              <>
+                <Tableau minWidth={760}>
+                  <thead>
+                    <tr>
+                      <Th>Date et heure</Th>
+                      <Th>Billet</Th>
+                      <Th>Résultat</Th>
+                      <Th>Porte</Th>
+                      <Th>Mode</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scans.data!.content.map((s) => (
+                      <tr key={s.id} className="table-row-hover">
+                        <Td className="t-num whitespace-nowrap">{format(new Date(s.scannedAt), 'dd/MM/yyyy HH:mm:ss', { locale: fr })}</Td>
+                        <Td className="t-num">{s.ticketNumber ?? '—'}</Td>
+                        <Td>
+                          <Pastille ton={RESULTATS[s.result]?.ton ?? 'neutre'}>{libelleResultat(s.result)}</Pastille>
+                        </Td>
+                        <Td>{s.validationLocation || 'Non précisée'}</Td>
+                        <Td className="text-[13.5px] text-ink2">
+                          {s.source === 'OFFLINE_SYNC' ? 'Hors ligne' : 'En ligne'}
+                          {s.manualEntry ? ' · saisie manuelle' : ''}
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Tableau>
+                <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 text-[13.5px] text-ink2">
+                  <span className="t-num">
+                    {scans.data!.totalElements} scan(s) · page {pageScans + 1} / {Math.max(1, scans.data!.totalPages)}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" disabled={pageScans === 0} onClick={() => setPageScans((p) => p - 1)}>
+                      <ChevronLeft /> Précédente
+                    </Button>
+                    <Button variant="outline" size="sm" disabled={pageScans + 1 >= (scans.data!.totalPages || 1)} onClick={() => setPageScans((p) => p + 1)}>
+                      Suivante <ChevronRight />
+                    </Button>
+                  </div>
+                </div>
+              </>
+            )}
+          </Section>
+          <NonDisponible
+            titre="Affectation par événement non disponible"
+            texte="Un contrôleur peut contrôler tous les événements de votre structure : le serveur ne gère pas encore l’affectation à certains événements seulement."
+          />
         </TabsContent>
       </Tabs>
 
-      {/* ── Dialogs ── */}
-      <TeamMemberDialog
-        member={selectedTeamMember}
-        open={showTeamMemberDialog}
-        onOpenChange={setShowTeamMemberDialog}
-        onSave={() => {}} // à brancher quand la route POST existe
-      />
-
-      <ScanAgentDialog
-        agent={selectedScanAgent}
-        open={showScanAgentDialog}
-        onOpenChange={setShowScanAgentDialog}
-        onSave={handleSaveScanAgent}
-        availableEvents={availableEvents}
-      />
-
-      <DeleteConfirmDialog
-        open={showDeleteDialog}
-        onOpenChange={setShowDeleteDialog}
-        title={deleteTarget?.type === 'team' ? 'Supprimer ce membre ?' : 'Supprimer cet agent ?'}
-        description={`Êtes-vous sûr de vouloir supprimer ${
-          deleteTarget?.item
-            ? 'type' in deleteTarget.item
-              ? (deleteTarget.item as ScanAgent).name
-              : `${(deleteTarget.item as StructureUser).firstName} ${(deleteTarget.item as StructureUser).lastName}`
-            : ''
-        } ? Cette action est irréversible.`}
-        onConfirm={handleConfirmDelete}
-      />
+      <Dialog open={ajout} onOpenChange={setAjout}>
+        <DialogContent className="max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle>Ajouter un contrôleur d’entrée</DialogTitle>
+            <DialogDescription>
+              Il pourra contrôler les billets de vos événements avec l’application Ticket Scan. Son compte s’active quand il valide
+              le code reçu par e-mail.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={creerAgent} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {(
+              [
+                ['firstName', 'Prénom', 'text'],
+                ['lastName', 'Nom', 'text'],
+                ['email', 'E-mail', 'email'],
+                ['phone', 'Téléphone', 'tel'],
+              ] as const
+            ).map(([cle, libelle, type]) => (
+              <div key={cle}>
+                <Label htmlFor={`agent-${cle}`}>
+                  {libelle} <span className="text-acc2">*</span>
+                </Label>
+                <Input id={`agent-${cle}`} type={type} className="mt-1.5" required value={agent[cle]} onChange={(e) => setAgent({ ...agent, [cle]: e.target.value })} />
+              </div>
+            ))}
+            <div className="sm:col-span-2">
+              <Label htmlFor="agent-password">
+                Mot de passe provisoire <span className="text-acc2">*</span>
+              </Label>
+              <Input
+                id="agent-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={6}
+                className="mt-1.5"
+                required
+                value={agent.password}
+                onChange={(e) => setAgent({ ...agent, password: e.target.value })}
+              />
+            </div>
+            <DialogFooter className="sm:col-span-2">
+              <Button type="button" variant="outline" onClick={() => setAjout(false)}>
+                Annuler
+              </Button>
+              <Button type="submit" disabled={envoi}>
+                {envoi && <Loader2 className="animate-spin" />} Créer le contrôleur
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

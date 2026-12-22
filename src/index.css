@@ -159,13 +159,14 @@
 }
 
 @layer components {
-  /* Libellé en capitales (en-têtes de tableau, petits titres) */
+  /* Libellé en capitales (en-têtes de tableau, petits titres). --ink2 plutôt que --ink3 : à 10,5px, --ink3
+     (#9b9797 sur #f3f2f2 = 2,6:1) ne passe pas le contraste AA ; --ink2 donne 5,8:1. */
   .t-label {
     font-size: 10.5px;
     font-weight: 600;
     letter-spacing: 0.14em;
     text-transform: uppercase;
-    color: var(--ink3);
+    color: var(--ink2);
   }
 
   /* Titre de page */

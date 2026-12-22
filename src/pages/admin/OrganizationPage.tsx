@@ -25,7 +25,8 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { OrganizationFormData } from '@/types/organization';
-import { recuperer, mettreAJour, obtenirUtilisateur } from '@/lib/Transmission';
+import { recuperer, mettreAJour, obtenirUtilisateur, afficherToast } from '@/lib/Transmission';
+import { uploaderImage } from '@/lib/Cloudinary';
 
 const organizationSchema = z.object({
   description: z.string().min(10, 'La description doit contenir au moins 10 caractères'),
@@ -73,6 +74,7 @@ export default function OrganizationPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [logoPreview, setLogoPreview] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [logoEnvoi, setLogoEnvoi] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [structureData, setStructureData] = useState<StructureData | null>(null);
 
@@ -118,12 +120,24 @@ export default function OrganizationPage() {
     chargerStructure();
   }, []);
 
-  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Le logo est envoyé sur Cloudinary (comme les affiches d'événements) : seule son URL publique est
+  // enregistrée sur la structure. Avant, une adresse « blob: » locale au navigateur était envoyée au serveur.
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const url = URL.createObjectURL(file);
+    if (!file) return;
+    const precedent = logoPreview;
+    setLogoPreview(URL.createObjectURL(file));
+    setLogoEnvoi(true);
+    try {
+      const url = await uploaderImage(file, 'structures');
       setLogoPreview(url);
       setValue('logoUrl', url);
+    } catch (erreur) {
+      setLogoPreview(precedent);
+      afficherToast.erreur(erreur instanceof Error ? erreur.message : 'Envoi du logo impossible.');
+    } finally {
+      setLogoEnvoi(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -276,9 +290,10 @@ export default function OrganizationPage() {
                 size="sm"
                 onClick={() => fileInputRef.current?.click()}
                 className="w-full text-xs"
+                disabled={logoEnvoi}
               >
                 <Upload className="h-3.5 w-3.5 mr-2" />
-                Changer le logo
+                {logoEnvoi ? 'Envoi du logo…' : 'Changer le logo'}
               </Button>
             </CardContent>
           </Card>
@@ -460,7 +475,7 @@ export default function OrganizationPage() {
 
         {/* Submit */}
         <div className="flex justify-end pt-2">
-          <Button type="submit" size="sm" disabled={isSubmitting} className="px-6">
+          <Button type="submit" size="sm" disabled={isSubmitting || logoEnvoi} className="px-6">
             {isSubmitting ? (
               <Loader2 className="h-4 w-4 mr-2 animate-spin" />
             ) : (

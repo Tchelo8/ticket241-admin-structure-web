@@ -99,14 +99,15 @@ const formatMonnaie = (value: number) => {
   return `${value.toLocaleString('fr-FR')} FCFA`;
 };
 
+// Palette Ticket241 (jetons du thème) : cyan, magenta, encre, puis leurs teintes adoucies
 const COULEURS_DEFAUT = [
-  'hsl(217, 91%, 60%)',
-  'hsl(142, 71%, 45%)',
-  'hsl(38, 92%, 50%)',
-  'hsl(262, 83%, 58%)',
-  'hsl(0, 84%, 60%)',
-  'hsl(180, 71%, 45%)',
-];
+  'var(--acc)',
+  'var(--acc2)',
+  'var(--ink2)',
+  'rgb(var(--acc-rgb) / 0.55)',
+  'rgb(var(--acc2-rgb) / 0.55)',
+  'var(--ink3)',
+]
 
 const getCouleurCategorie = (cat: TicketCategory, index: number): string =>
   cat.colorCode ?? COULEURS_DEFAUT[index % COULEURS_DEFAUT.length];
@@ -149,7 +150,7 @@ const aggreguerCategories = (evenements: Evenement[]) => {
   const map: Record<string, { name: string; totalSeats: number; soldSeats: number; revenue: number; colorCode: string }> = {};
 
   evenements.forEach(evt => {
-    evt.ticketCategories.forEach((cat, idx) => {
+    evt.ticketCategories.forEach((cat) => {
       const key = cat.name;
       if (!map[key]) {
         map[key] = {
@@ -157,7 +158,8 @@ const aggreguerCategories = (evenements: Evenement[]) => {
           totalSeats: 0,
           soldSeats: 0,
           revenue: 0,
-          colorCode: getCouleurCategorie(cat, idx),
+          // Index dans la légende commune (et non dans l'événement) : deux catégories n'ont pas la même couleur
+          colorCode: getCouleurCategorie(cat, Object.keys(map).length),
         };
       }
       map[key].totalSeats += cat.totalSeats;
@@ -578,8 +580,8 @@ export default function StatisticsPage() {
                           </Pie>
                           <Tooltip
                             contentStyle={{
-                              backgroundColor: 'hsl(var(--card))',
-                              border: '1px solid hsl(var(--border))',
+                              backgroundColor: 'var(--card)',
+                              border: '1px solid var(--line)',
                               borderRadius: '8px',
                             }}
                             formatter={(value: number, name: string) => [`${value} places`, name]}
@@ -663,24 +665,24 @@ export default function StatisticsPage() {
                           textAnchor="end"
                           height={80}
                           className="text-xs"
-                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                          tick={{ fill: 'var(--ink2)' }}
                         />
                         <YAxis
                           yAxisId="left"
                           className="text-xs"
-                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                          tick={{ fill: 'var(--ink2)' }}
                         />
                         <YAxis
                           yAxisId="right"
                           orientation="right"
                           className="text-xs"
-                          tick={{ fill: 'hsl(var(--muted-foreground))' }}
+                          tick={{ fill: 'var(--ink2)' }}
                           tickFormatter={(v) => `${v}k`}
                         />
                         <Tooltip
                           contentStyle={{
-                            backgroundColor: 'hsl(var(--card))',
-                            border: '1px solid hsl(var(--border))',
+                            backgroundColor: 'var(--card)',
+                            border: '1px solid var(--line)',
                             borderRadius: '8px',
                           }}
                           formatter={(value: number, name: string) => [
@@ -689,8 +691,8 @@ export default function StatisticsPage() {
                           ]}
                         />
                         <Legend />
-                        <Bar yAxisId="left" dataKey="billets" name="billets" fill="hsl(217, 91%, 60%)" radius={[4, 4, 0, 0]} />
-                        <Bar yAxisId="right" dataKey="caK" name="caK" fill="hsl(142, 71%, 45%)" radius={[4, 4, 0, 0]} />
+                        <Bar yAxisId="left" dataKey="billets" name="billets" fill="var(--acc)" radius={[4, 4, 0, 0]} />
+                        <Bar yAxisId="right" dataKey="caK" name="caK" fill="var(--acc2)" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>

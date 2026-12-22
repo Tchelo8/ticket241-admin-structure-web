@@ -21,7 +21,6 @@ import { cn } from '@/lib/utils';
 import { deconnecter } from '@/lib/Transmission';
 import { THEMES, useTheme, type Theme } from '@/lib/theme';
 import { initiales, libelleRole, useSession, useStructure } from '@/hooks/use-structure';
-import { mockNotifications } from '@/data/mockNotifications';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,8 +45,8 @@ const navigation: { name: string; href: string; icon: LucideIcon }[] = [
 
 const THEME_ICONS: Record<Theme, LucideIcon> = { paper: Sun, ink: Moon, mono: CircleHalf };
 
-/** Nombre de notifications non lues (affiché en pastille magenta et dans l'en-tête). */
-export const nombreNonLues = () => mockNotifications.filter((n) => !n.read).length;
+// Pas de pastille « non lues » : le serveur ne gère pas encore de notifications lues / non lues
+// (à créer : GET /api/notifications/inbox/unread-count). L'ancienne pastille venait de données de démonstration.
 
 interface AdminSidebarProps {
   /** Sous 980px, la barre latérale devient un tiroir */
@@ -61,7 +60,6 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   const { data: structure } = useStructure();
   const { theme, setTheme } = useTheme();
   const [confirmLogout, setConfirmLogout] = useState(false);
-  const nonLues = nombreNonLues();
 
   const isActive = (path: string) => {
     if (path === '/admin') return location.pathname === '/admin';
@@ -130,7 +128,6 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 py-4">
           {navigation.map((item) => {
             const active = isActive(item.href);
-            const showBadge = item.href === '/admin/notifications' && nonLues > 0;
             return (
               <Link
                 key={item.href}
@@ -147,11 +144,6 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
                 />
                 <item.icon className="h-[19px] w-[19px]" weight={active ? 'fill' : 'duotone'} />
                 <span className="flex-1">{item.name}</span>
-                {showBadge && (
-                  <span className="t-num h-5 min-w-5 rounded-pill bg-acc2 px-1.5 text-center text-[11px] font-semibold leading-5 text-white">
-                    {nonLues}
-                  </span>
-                )}
               </Link>
             );
           })}
